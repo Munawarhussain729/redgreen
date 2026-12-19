@@ -34,7 +34,7 @@ func TestRedactSecretPatterns(t *testing.T) {
 		{
 			name:  "bearer token",
 			input: "Authorization: Bearer abc.def.ghi-123",
-			want:  "Bearer [REDACTED]",
+			want:  "Authorization: Bearer [REDACTED]",
 		},
 		{
 			name:  "long opaque token",

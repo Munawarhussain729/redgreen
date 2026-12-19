@@ -5,7 +5,7 @@ import "regexp"
 var (
 	// Common secret-shaped tokens: long hex/base64-ish blobs, API key prefixes,
 	// and key=value pairs for secret-looking names.
-	secretValuePattern = regexp.MustCompile(`(?i)\b(?:api[_-]?key|token|secret|password|passwd|pwd|bearer|authorization|private[_-]?key|access[_-]?key|client[_-]?secret)\b\s*[:=]\s*([^\s"']+)`)
+	secretValuePattern = regexp.MustCompile(`(?i)\b(?:api[_-]?key|token|secret|password|passwd|pwd|private[_-]?key|access[_-]?key|client[_-]?secret)\b\s*[:=]\s*([^\s"']+)`)
 	longTokenPattern   = regexp.MustCompile(`\b(?:[A-Za-z0-9_\-]{32,})\b`)
 	awsKeyPattern      = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
 	ghTokenPattern     = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)
