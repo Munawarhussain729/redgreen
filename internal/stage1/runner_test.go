@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 // fakeDocker answers ImageDigest from a map and, on Run, drops the

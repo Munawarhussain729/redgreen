@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 type Summary struct {
@@ -226,7 +226,7 @@ func buildRun(findings []finding.Finding) sarifRun {
 	return sarifRun{
 		Tool: sarifTool{
 			Driver: sarifDriver{
-				Name:  "findlock",
+				Name:  "redgreen",
 				Rules: rules,
 			},
 		},

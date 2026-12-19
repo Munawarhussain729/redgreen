@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/munawar/findlock/internal/finding"
-	"github.com/munawar/findlock/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/sarif"
 )
 
 // Skip records a tool that produced no findings, and why.
@@ -80,7 +80,7 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		return fs, nil
 	}
 
-	outDir, err := os.MkdirTemp("", "findlock-"+t.name+"-")
+	outDir, err := os.MkdirTemp("", "redgreen-"+t.name+"-")
 	if err != nil {
 		return nil, err
 	}

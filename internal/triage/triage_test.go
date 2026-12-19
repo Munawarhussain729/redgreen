@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/munawar/findlock/internal/adapter"
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/adapter"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 type fakeAdapter struct {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/munawar/findlock/internal/adapter"
+	"github.com/Munawarhussain729/redgreen/internal/adapter"
 )
 
 type fakeRunner struct {

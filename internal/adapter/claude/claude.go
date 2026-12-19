@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/munawar/findlock/internal/adapter"
+	"github.com/Munawarhussain729/redgreen/internal/adapter"
 )
 
 const defaultBinary = "claude"
