@@ -1,0 +1,127 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "findlock",
+          "rules": [
+            {
+              "id": "CVE-2024-0001",
+              "name": "CVE-2024-0001",
+              "shortDescription": {
+                "text": "Vulnerable dependency"
+              }
+            },
+            {
+              "id": "aws-access-key",
+              "name": "aws-access-key",
+              "shortDescription": {
+                "text": "AWS access key"
+              }
+            },
+            {
+              "id": "go.sql.string-concat",
+              "name": "go.sql.string-concat",
+              "shortDescription": {
+                "text": "SQL string concatenation"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "aws-access-key",
+          "level": "error",
+          "message": {
+            "text": "Potential AWS access key found"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config/aws.yml"
+                },
+                "region": {
+                  "startLine": 12,
+                  "endLine": 12
+                }
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "f-1",
+            "severity": "high",
+            "status": "confirmed",
+            "tool": "gitleaks",
+            "triage": {
+              "exploitable": true,
+              "rationale": "Key is loaded at startup.",
+              "reachable": true,
+              "severity": "high"
+            }
+          }
+        },
+        {
+          "ruleId": "CVE-2024-0001",
+          "level": "warning",
+          "message": {
+            "text": "Outdated package with known issue"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "go.mod"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "f-2",
+            "severity": "medium",
+            "status": "dismissed",
+            "tool": "trivy",
+            "triage": {
+              "exploitable": false,
+              "rationale": "Dependency is not used in reachable code.",
+              "reachable": false,
+              "severity": "low"
+            }
+          }
+        },
+        {
+          "ruleId": "go.sql.string-concat",
+          "level": "error",
+          "message": {
+            "text": "Query built from user input"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "internal/db/query.go"
+                },
+                "region": {
+                  "startLine": 44,
+                  "endLine": 48
+                }
+              }
+            }
+          ],
+          "properties": {
+            "findingId": "f-3",
+            "severity": "critical",
+            "status": "raw",
+            "tool": "semgrep"
+          }
+        }
+      ]
+    }
+  ]
+}
