@@ -58,7 +58,7 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 	args := []string{
 		"-p",
 		"--output-format", "json",
-		"--disallowedTools", "Bash,Edit,Write,NotebookEdit,MultiEdit",
+		"--allowedTools", "Read,Grep,Glob",
 	}
 	if req.MaxTurns > 0 {
 		args = append(args, "--max-turns", fmt.Sprintf("%d", req.MaxTurns))

@@ -49,13 +49,15 @@ func TestRunBuildsReadOnlyCommand(t *testing.T) {
 	}
 
 	joined := strings.Join(fr.args, " ")
-	for _, want := range []string{"-p", "--output-format json", "--disallowedTools", "--max-turns 3", "-- check this"} {
+	for _, want := range []string{"-p", "--output-format json", "--allowedTools Read,Grep,Glob", "--max-turns 3", "-- check this"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args missing %q: %v", want, fr.args)
 		}
 	}
-	if !strings.Contains(joined, "Bash") || !strings.Contains(joined, "Edit") || !strings.Contains(joined, "Write") {
-		t.Fatalf("expected tool disallow list in args: %v", fr.args)
+	for _, blocked := range []string{"--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", "MultiEdit"} {
+		if strings.Contains(joined, blocked) {
+			t.Fatalf("unexpected %q in args: %v", blocked, fr.args)
+		}
 	}
 }
 
