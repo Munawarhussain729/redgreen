@@ -1,0 +1,4 @@
+/bin/
+/.findlock/
+*.test
+.DS_Store
