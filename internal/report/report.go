@@ -92,7 +92,7 @@ func Markdown(findings []finding.Finding) string {
 		}
 	}
 
-	return b.String()
+	return strings.TrimRight(b.String(), "\n") + "\n"
 }
 
 func writeFinding(b *strings.Builder, f finding.Finding) {
