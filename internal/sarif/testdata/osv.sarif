@@ -1,0 +1,28 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "osv-scanner",
+          "version": "2.0.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "GHSA-xxxx-yyyy-zzzz",
+          "level": "note",
+          "message": { "text": "yaml.v3 has a stack exhaustion vulnerability" },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "go.mod" },
+                "region": { "startLine": 8, "endLine": 8 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

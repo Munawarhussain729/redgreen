@@ -1,0 +1,175 @@
+// Package stage1 runs the free scanners (gitleaks, osv-scanner, trivy,
+// checkov, opengrep) in locked-down Docker containers and merges their
+// SARIF output into one deduplicated finding list. A scanner that is
+// missing or fails is recorded as skipped and never aborts the run.
+package stage1
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/munawar/findlock/internal/finding"
+	"github.com/munawar/findlock/internal/sarif"
+)
+
+// Skip records a tool that produced no findings, and why.
+type Skip struct {
+	Tool   string
+	Reason string
+}
+
+// Result is the merged outcome of one run.
+type Result struct {
+	Findings []finding.Finding // deduplicated, fingerprinted, sorted
+	Skipped  []Skip
+	Ran      []string // tools that produced a report (cached counts)
+}
+
+type Runner struct {
+	docker DockerClient
+	cache  *Cache
+	tools  []toolSpec
+	// commitHash resolves the scan target's HEAD; overridable in tests.
+	commitHash func(dir string) string
+}
+
+func NewRunner(d DockerClient, c *Cache) *Runner {
+	return &Runner{docker: d, cache: c, tools: tools, commitHash: gitHead}
+}
+
+// Run scans dir with every tool and returns the merged result.
+// The source is mounted read-only at /src; each tool gets a private
+// writable scratch dir at /out. Nothing else is mounted — no docker
+// socket, no ~/.ssh, no cloud credentials, no env passthrough.
+func (r *Runner) Run(ctx context.Context, dir string) (*Result, error) {
+	src, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(src); err != nil {
+		return nil, fmt.Errorf("scan dir: %w", err)
+	}
+	commit := r.commitHash(src)
+
+	res := &Result{}
+	for _, t := range r.tools {
+		fs, err := r.runTool(ctx, t, src, commit)
+		if err != nil {
+			res.Skipped = append(res.Skipped, Skip{Tool: t.name, Reason: err.Error()})
+			continue
+		}
+		res.Ran = append(res.Ran, t.name)
+		res.Findings = append(res.Findings, fs...)
+	}
+	res.Findings = Dedup(res.Findings)
+	return res, nil
+}
+
+// runTool returns the tool's findings; the error is the skip reason.
+func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([]finding.Finding, error) {
+	digest, err := r.docker.ImageDigest(ctx, t.image)
+	if err != nil {
+		return nil, fmt.Errorf("image unavailable: %w", err)
+	}
+	if fs, ok := r.cache.Load(commit, t.name, t.version(), digest); ok {
+		return fs, nil
+	}
+
+	outDir, err := os.MkdirTemp("", "findlock-"+t.name+"-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(outDir)
+	// The container runs as the invoking uid, so this is enough for it
+	// to write /out.
+	if err := os.Chmod(outDir, 0o777); err != nil {
+		return nil, err
+	}
+
+	runErr := r.docker.Run(ctx, RunOptions{
+		Image:   t.image,
+		Args:    t.args,
+		Network: t.network,
+		Env:     append([]string{"HOME=/tmp"}, t.env...),
+		Mounts:  r.mounts(t, src, outDir),
+	})
+
+	fs, err := collectSARIF(outDir)
+	if len(fs) == 0 {
+		if runErr != nil {
+			return nil, runErr
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("no SARIF output")
+	}
+	// A non-zero exit alongside a readable report is how scanners say
+	// "found issues" — keep the report.
+	for i := range fs {
+		fs[i].Tool = t.name
+	}
+	// Caching is best-effort; a write failure must not lose the scan.
+	_ = r.cache.Store(commit, t.name, t.version(), digest, fs)
+	return fs, nil
+}
+
+func (r *Runner) mounts(t toolSpec, src, outDir string) []Mount {
+	m := []Mount{
+		{Source: src, Target: "/src", ReadOnly: true},
+		{Source: outDir, Target: "/out"},
+	}
+	if t.name == "trivy" {
+		// persistent vuln DB; survives container removal, so repeat
+		// scans skip the multi-hundred-MB download
+		m = append(m, Mount{Source: filepath.Join(r.cache.dir, "trivy-db"), Target: "/cache"})
+	}
+	return m
+}
+
+// collectSARIF parses every *.sarif file a tool dropped in its out dir.
+func collectSARIF(dir string) ([]finding.Finding, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []finding.Finding
+	var firstErr error
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sarif") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		fs, err := sarif.Parse(data)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		out = append(out, fs...)
+	}
+	if out == nil && firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+func gitHead(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "nogit"
+	}
+	return strings.TrimSpace(string(out))
+}
