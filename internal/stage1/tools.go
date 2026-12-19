@@ -64,7 +64,7 @@ var tools = []toolSpec{
 	},
 	{
 		name:  "checkov",
-		image: "bridgecrew/checkov:latest",
+		image: "bridgecrew/checkov:3.4.15",
 		// static IaC checks run offline; --soft-fail keeps a findings
 		// run from looking like a crash
 		args: []string{
@@ -73,8 +73,10 @@ var tools = []toolSpec{
 		},
 	},
 	{
-		name:  "opengrep",
-		image: "opengrep/opengrep:latest",
+		name: "opengrep",
+		// opengrep ships release binaries only; no official image
+		// exists. This is the community build on Docker Hub.
+		image: "digitalist/opengrep:1.33.1-2",
 		// --config auto downloads the ruleset at run time; swap in a
 		// mounted rules file later if this must run offline
 		network: true,
