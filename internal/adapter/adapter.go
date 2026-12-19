@@ -14,10 +14,10 @@ import (
 var ErrQuota = errors.New("adapter: quota or rate limit reached")
 
 type Request struct {
-	Prompt     string        // already redacted by the caller
-	WorkDir    string        // read-only view of the project
-	MaxTurns   int           // hard turn budget
-	Timeout    time.Duration // per-call wall clock limit
+	Prompt   string        // already redacted by the caller
+	WorkDir  string        // read-only view of the project
+	MaxTurns int           // hard turn budget
+	Timeout  time.Duration // per-call wall clock limit
 }
 
 type Response struct {

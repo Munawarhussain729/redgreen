@@ -17,7 +17,7 @@ type fakeAdapter struct {
 	requests  []adapter.Request
 }
 
-func (f *fakeAdapter) Name() string { return f.name }
+func (f *fakeAdapter) Name() string                    { return f.name }
 func (f *fakeAdapter) Available(context.Context) error { return nil }
 func (f *fakeAdapter) Run(_ context.Context, req adapter.Request) (adapter.Response, error) {
 	f.requests = append(f.requests, req)
