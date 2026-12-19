@@ -1,0 +1,55 @@
+// findlock runs the local security pipeline. Stage 1: free scanners in
+// Docker, merged into one deduplicated SARIF report.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/munawar/findlock/internal/sarif"
+	"github.com/munawar/findlock/internal/stage1"
+)
+
+func main() {
+	if len(os.Args) < 3 || os.Args[1] != "scan" {
+		fmt.Fprintln(os.Stderr, "usage: findlock scan <dir>")
+		os.Exit(2)
+	}
+	dir := os.Args[2]
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	res, err := stage1.NewRunner(
+		stage1.NewDocker(),
+		stage1.NewCache(dir),
+	).Run(ctx, dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "scan:", err)
+		os.Exit(1)
+	}
+
+	out := filepath.Join(dir, ".findlock", "findings.sarif")
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "scan:", err)
+		os.Exit(1)
+	}
+	data, err := sarif.Write(res.Findings)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "scan:", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(out, data, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "scan:", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("%d findings (%d tools ran) -> %s\n", len(res.Findings), len(res.Ran), out)
+	for _, s := range res.Skipped {
+		fmt.Printf("skipped %s: %s\n", s.Tool, s.Reason)
+	}
+}
