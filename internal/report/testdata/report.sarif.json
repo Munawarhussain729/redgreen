@@ -5,7 +5,7 @@
     {
       "tool": {
         "driver": {
-          "name": "findlock",
+          "name": "redgreen",
           "rules": [
             {
               "id": "CVE-2024-0001",

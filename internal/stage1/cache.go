@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/munawar/findlock/internal/finding"
-	"github.com/munawar/findlock/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/sarif"
 )
 
 // Cache stores each scanner's normalized findings under
-// <project>/.findlock/cache, keyed by commit + tool name/version +
+// <project>/.redgreen/cache, keyed by commit + tool name/version +
 // image digest. Any change to the code under scan or to the scanner
 // itself produces a different key, so entries never go stale.
 type Cache struct {
@@ -22,7 +22,7 @@ type Cache struct {
 }
 
 func NewCache(projectDir string) *Cache {
-	return &Cache{dir: filepath.Join(projectDir, ".findlock", "cache")}
+	return &Cache{dir: filepath.Join(projectDir, ".redgreen", "cache")}
 }
 
 // Key is exported for tests and for callers that want to inspect or

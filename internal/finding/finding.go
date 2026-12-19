@@ -37,14 +37,14 @@ type Triage struct {
 }
 
 type Finding struct {
-	ID          string            `json:"id"`          // stable fingerprint, see Fingerprint in dedup
-	Tool        string            `json:"tool"`        // gitleaks, trivy, ...
-	RuleID      string            `json:"ruleId"`
-	Title       string            `json:"title"`
-	Message     string            `json:"message"`
-	Severity    Severity          `json:"severity"`
-	Location    Location          `json:"location"`
-	Status      Status            `json:"status"`
-	Triage      *Triage           `json:"triage,omitempty"`
-	Properties  map[string]string `json:"properties,omitempty"`
+	ID         string            `json:"id"`   // stable fingerprint, see Fingerprint in dedup
+	Tool       string            `json:"tool"` // gitleaks, trivy, ...
+	RuleID     string            `json:"ruleId"`
+	Title      string            `json:"title"`
+	Message    string            `json:"message"`
+	Severity   Severity          `json:"severity"`
+	Location   Location          `json:"location"`
+	Status     Status            `json:"status"`
+	Triage     *Triage           `json:"triage,omitempty"`
+	Properties map[string]string `json:"properties,omitempty"`
 }

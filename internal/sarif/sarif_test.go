@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 func load(t *testing.T, name string) []finding.Finding {

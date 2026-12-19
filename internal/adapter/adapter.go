@@ -1,4 +1,4 @@
-// Package adapter defines how findlock talks to an AI CLI.
+// Package adapter defines how redgreen talks to an AI CLI.
 // Implementations must spawn the official binary on the user's own login.
 // They must never read, copy or forward OAuth tokens.
 package adapter
@@ -14,10 +14,10 @@ import (
 var ErrQuota = errors.New("adapter: quota or rate limit reached")
 
 type Request struct {
-	Prompt     string        // already redacted by the caller
-	WorkDir    string        // read-only view of the project
-	MaxTurns   int           // hard turn budget
-	Timeout    time.Duration // per-call wall clock limit
+	Prompt   string        // already redacted by the caller
+	WorkDir  string        // read-only view of the project
+	MaxTurns int           // hard turn budget
+	Timeout  time.Duration // per-call wall clock limit
 }
 
 type Response struct {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 const version = "2.1.0"

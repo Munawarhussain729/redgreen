@@ -1,4 +1,4 @@
-// findlock runs the local security pipeline. Stage 1: free scanners in
+// redgreen runs the local security pipeline. Stage 1: free scanners in
 // Docker, merged into one deduplicated SARIF report.
 package main
 
@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/munawar/findlock/internal/sarif"
-	"github.com/munawar/findlock/internal/stage1"
+	"github.com/Munawarhussain729/redgreen/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
 func main() {
 	if len(os.Args) < 3 || os.Args[1] != "scan" {
-		fmt.Fprintln(os.Stderr, "usage: findlock scan <dir>")
+		fmt.Fprintln(os.Stderr, "usage: redgreen scan <dir>")
 		os.Exit(2)
 	}
 	dir := os.Args[2]
@@ -33,7 +33,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	out := filepath.Join(dir, ".findlock", "findings.sarif")
+	out := filepath.Join(dir, ".redgreen", "findings.sarif")
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, "scan:", err)
 		os.Exit(1)

@@ -1,4 +1,4 @@
 /bin/
-/.findlock/
+/.redgreen/
 *.test
 .DS_Store

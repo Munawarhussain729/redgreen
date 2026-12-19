@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 // Fingerprint returns a stable id for a finding. Same scanner, rule,

@@ -3,7 +3,7 @@ package stage1
 import (
 	"testing"
 
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 func TestCacheKey(t *testing.T) {

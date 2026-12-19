@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/munawar/findlock/internal/adapter"
-	"github.com/munawar/findlock/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/adapter"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
 type fakeAdapter struct {
@@ -17,7 +17,7 @@ type fakeAdapter struct {
 	requests  []adapter.Request
 }
 
-func (f *fakeAdapter) Name() string { return f.name }
+func (f *fakeAdapter) Name() string                    { return f.name }
 func (f *fakeAdapter) Available(context.Context) error { return nil }
 func (f *fakeAdapter) Run(_ context.Context, req adapter.Request) (adapter.Response, error) {
 	f.requests = append(f.requests, req)
