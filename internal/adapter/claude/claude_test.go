@@ -49,7 +49,7 @@ func TestRunBuildsReadOnlyCommand(t *testing.T) {
 	}
 
 	joined := strings.Join(fr.args, " ")
-	for _, want := range []string{"-p", "--output-format json", "--allowedTools Read,Grep,Glob", "--max-turns 3", "-- check this"} {
+	for _, want := range []string{"-p", "--output-format json", "--allowedTools Read,Grep,Glob", "--tools Read,Grep,Glob", "--max-turns 3", "-- check this"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args missing %q: %v", want, fr.args)
 		}

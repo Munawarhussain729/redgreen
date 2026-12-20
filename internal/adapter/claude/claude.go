@@ -59,6 +59,7 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 		"-p",
 		"--output-format", "json",
 		"--allowedTools", "Read,Grep,Glob",
+		"--tools", "Read,Grep,Glob",
 	}
 	if req.MaxTurns > 0 {
 		args = append(args, "--max-turns", fmt.Sprintf("%d", req.MaxTurns))
