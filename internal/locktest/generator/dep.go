@@ -54,9 +54,19 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	return t, nil
 }
 
-// versionScript finds the version on the package's lockfile line, then
+// versionScript finds the version on the package's lockfile line or in the
+// few lines after it (package-lock.json keeps it on the next line), then
 // exits non-zero while it sits between lo and hi (both inclusive).
-const versionScript = `ver=$(grep -F -- "$pkg" "$file" | sed -E 's/.*[vV]([0-9]+(\.[0-9]+)*).*/\1/' | head -n 1 || true)
+const versionScript = `ver=$(awk -v pkg="$pkg" '
+function ver(s) { if (match(s, /[0-9]+(\.[0-9]+)+/)) return substr(s, RSTART, RLENGTH); return "" }
+!seen && (i = index($0, pkg)) {
+  seen = NR
+  v = ver(substr($0, 1, i - 1) substr($0, i + length(pkg)))
+  if (v != "") { print v; exit }
+  next
+}
+seen && NR <= seen + 4 { v = ver($0); if (v != "") { print v; exit } }
+' "$file" || true)
 if [ -z "$ver" ]; then
   echo fixed
   exit 0

@@ -22,6 +22,11 @@ type Cache struct {
 }
 
 func NewCache(projectDir string) *Cache {
+	// docker bind mounts need an absolute path, and the trivy db dir
+	// under here is mounted
+	if abs, err := filepath.Abs(projectDir); err == nil {
+		projectDir = abs
+	}
 	return &Cache{dir: filepath.Join(projectDir, ".redgreen", "cache")}
 }
 

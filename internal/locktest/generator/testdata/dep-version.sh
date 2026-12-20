@@ -5,7 +5,16 @@ file='go.mod'
 pkg='golang.org/x/text'
 lo='0.3.0'
 hi='0.3.5'
-ver=$(grep -F -- "$pkg" "$file" | sed -E 's/.*[vV]([0-9]+(\.[0-9]+)*).*/\1/' | head -n 1 || true)
+ver=$(awk -v pkg="$pkg" '
+function ver(s) { if (match(s, /[0-9]+(\.[0-9]+)+/)) return substr(s, RSTART, RLENGTH); return "" }
+!seen && (i = index($0, pkg)) {
+  seen = NR
+  v = ver(substr($0, 1, i - 1) substr($0, i + length(pkg)))
+  if (v != "") { print v; exit }
+  next
+}
+seen && NR <= seen + 4 { v = ver($0); if (v != "") { print v; exit } }
+' "$file" || true)
 if [ -z "$ver" ]; then
   echo fixed
   exit 0
