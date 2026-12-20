@@ -1,9 +1,78 @@
 # redgreen
 
-Local security pipeline: Find, Prove, Fix, Lock.
+Find, prove, fix, lock. A local security pipeline that ends in regression tests.
 
-Free scanners first, your own AI CLI for reasoning only, and a non-AI proof for every
-finding. Each confirmed finding becomes a regression test that fails before the fix and
-passes after.
+Most security tools stop at a list of maybe-problems. redgreen keeps going: it runs free
+scanners, confirms each finding with ordinary code (no AI in the verdict), and turns every
+confirmed finding into a small test that fails while the bug exists and passes once you
+fix it. Red to green.
 
-Status: early development, not usable yet.
+> Status: early (v0.2). The scan, prove and lock commands work end to end. AI triage and
+> report generation exist as packages but are not wired into the CLI yet. Expect rough edges.
+
+## How it works
+
+```
+redgreen scan <dir>            # run scanners in Docker, merge into .redgreen/findings.sarif
+redgreen prove <dir>           # re-check each finding with a non-AI oracle -> .redgreen/proofs.json
+redgreen lock <dir>            # write a red test per confirmed finding into .redgreen/tests/
+redgreen lock --verify <dir>   # re-run the saved tests: green means fixed, red means still there
+```
+
+1. **Find.** gitleaks, trivy, osv-scanner, checkov and opengrep run as containers with the
+   source mounted read-only, all capabilities dropped, and no network unless the tool needs it
+   (trivy, osv-scanner and opengrep do). Results merge into one deduplicated SARIF file.
+2. **Prove.** Oracles re-read the code and lockfiles to decide whether a finding is real:
+   secrets by rule shape and entropy, dependencies by installed version against the affected
+   range, patterns by re-checking the flagged construct. Findings no oracle can judge stay
+   `inconclusive`; nothing is marked confirmed without proof.
+3. **Lock.** Each confirmed finding becomes a self-contained shell test. It must fail on the
+   current tree; a test that passes on a vulnerable tree is rejected, not kept.
+4. **Fix, then verify.** Fix the issue and run `redgreen lock --verify`. The tests flip to green.
+
+## Install
+
+Needs Go 1.23+ and Docker.
+
+```
+go install github.com/Munawarhussain729/redgreen/cmd/redgreen@latest
+```
+
+## Try it
+
+```
+redgreen scan .
+redgreen prove .
+redgreen lock .
+# fix something, then
+redgreen lock --verify .
+```
+
+Everything is written under `.redgreen/` in the scanned directory. Add it to `.gitignore`,
+or commit `.redgreen/tests/` if you want the regression tests in your repo.
+
+## What leaves your machine
+
+- Scanners run locally in containers. trivy fetches its vulnerability database, osv-scanner
+  queries osv.dev with package names and versions, and opengrep downloads its rule set.
+- The prove and lock stages make no AI calls and no network calls.
+- The triage package sends redacted snippets to an AI CLI you already use and are logged
+  into (currently Claude Code, read-only tools only). redgreen never reads or forwards your
+  login tokens. It is not part of the CLI yet.
+
+## Known limits
+
+- opengrep runs from a community Docker image that has no arm64 build, so on Apple Silicon
+  it is skipped. There is no official image yet.
+- Oracles cover secrets, dependency versions and simple patterns. Other findings stay
+  inconclusive.
+- Generated tests are POSIX shell and read files; they do not exercise a running app.
+
+## Roadmap
+
+CLI wiring for triage and reports, more oracles and test generators, an MCP server mode,
+and an optional Claude Code skill.
+
+## License
+
+Apache-2.0

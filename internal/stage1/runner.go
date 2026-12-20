@@ -66,6 +66,11 @@ func (r *Runner) Run(ctx context.Context, dir string) (*Result, error) {
 		res.Ran = append(res.Ran, t.name)
 		res.Findings = append(res.Findings, fs...)
 	}
+	// later stages read these paths on the host, so drop the container
+	// mount prefix before anything is stored
+	for i := range res.Findings {
+		res.Findings[i].Location.Path = normalizePath(res.Findings[i].Location.Path)
+	}
 	res.Findings = Dedup(res.Findings)
 	return res, nil
 }
