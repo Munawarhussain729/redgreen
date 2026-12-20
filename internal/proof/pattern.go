@@ -1,0 +1,207 @@
+package proof
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+)
+
+// patternOracle re-checks opengrep and checkov findings. Neither report
+// carries the matched snippet in the fields we keep, so the oracle works
+// from the anchors the message does carry — quoted fragments, call sites
+// and dotted identifiers — and checks they still sit at the reported
+// location.
+type patternOracle struct{}
+
+func (patternOracle) Name() string { return "pattern" }
+
+func (patternOracle) Supports(f finding.Finding) bool {
+	return f.Tool == "opengrep" || f.Tool == "checkov"
+}
+
+var (
+	// anchorQuoted lifts code the message quotes: `eval(user)`, "cmd /c".
+	anchorQuoted = regexp.MustCompile("[\"'`]([^\"'`\n]{4,80})[\"'`]")
+	// anchorCall lifts call-shaped tokens: fmt.Sprintf(, eval(.
+	anchorCall = regexp.MustCompile(`[A-Za-z_][0-9A-Za-z_]*(\.[A-Za-z_][0-9A-Za-z_-]*)*\(`)
+	// anchorDotted lifts qualified names: crypto/md5, aws_s3_bucket.logs.
+	anchorDotted = regexp.MustCompile(`[A-Za-z_][0-9A-Za-z_-]*\.[A-Za-z0-9_./-]+`)
+)
+
+const maxAnchors = 8
+
+// patternAnchors extracts the distinctive strings a finding's message
+// carries about the construct it flagged. Anchors must look like code —
+// quoting alone is not enough, prose gets quoted too.
+func patternAnchors(msg string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if len(s) < 4 || len(s) > 80 || seen[s] || !codeLike(s) {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	for _, m := range anchorQuoted.FindAllStringSubmatch(msg, -1) {
+		add(m[1])
+	}
+	for _, m := range anchorCall.FindAllString(msg, -1) {
+		add(strings.TrimSuffix(m, "("))
+	}
+	for _, m := range anchorDotted.FindAllString(msg, -1) {
+		add(m)
+	}
+	if len(out) > maxAnchors {
+		out = out[:maxAnchors]
+	}
+	return out
+}
+
+// codeLike filters anchors down to strings plausibly found verbatim in
+// source: a code character or digit, and at most one space.
+func codeLike(s string) bool {
+	if strings.Count(s, " ") > 1 {
+		return false
+	}
+	return strings.ContainsAny(s, "._=()/:-") ||
+		strings.IndexFunc(s, func(r rune) bool { return r >= '0' && r <= '9' }) >= 0
+}
+
+func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Result, error) {
+	res := Result{FindingID: f.ID, Oracle: o.Name()}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
+	lines, err := readLines(dir, f.Location.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("%s no longer exists", f.Location.Path)
+		return res, nil
+	case err != nil:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("cannot read %s: %v", f.Location.Path, err)
+		return res, nil
+	}
+	if f.Location.StartLine < 1 {
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("finding has no line location in %s", f.Location.Path)
+		return res, nil
+	}
+	region := regionSlice(lines, f.Location.StartLine, f.Location.EndLine)
+	if region == nil {
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", f.Location.Path, f.Location.StartLine)
+		return res, nil
+	}
+
+	anchors := patternAnchors(f.Message)
+	if len(anchors) == 0 {
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("the %s message carries no construct to re-check", f.RuleID)
+		return res, nil
+	}
+
+	end := f.Location.EndLine
+	if end < f.Location.StartLine {
+		end = f.Location.StartLine
+	}
+	if end > len(lines) {
+		end = len(lines)
+	}
+
+	inRegion := 0
+	inFile := 0
+	var firstOut int // lowest line outside the region holding an anchor
+	for _, a := range anchors {
+		line := 0
+		for i, ln := range lines {
+			if strings.Contains(ln, a) {
+				line = i + 1
+				break
+			}
+		}
+		switch {
+		case line == 0:
+			// gone entirely
+		case line >= f.Location.StartLine && line <= end:
+			inRegion++
+			inFile++
+		default:
+			inFile++
+			if firstOut == 0 || line < firstOut {
+				firstOut = line
+			}
+		}
+	}
+
+	switch {
+	case inRegion == len(anchors):
+		res.Verdict = VerdictConfirmed
+		res.Evidence = fmt.Sprintf("flagged construct still present at %s:%d-%d",
+			f.Location.Path, f.Location.StartLine, end)
+		anchor, line := strongestAnchor(anchors, lines, f.Location.StartLine, end)
+		res.Reproducer = &Reproducer{
+			Kind:    "pattern",
+			Command: []string{"grep", "-nE", ereLiteral(anchor), f.Location.Path},
+			Files: map[string]string{
+				"path":    f.Location.Path,
+				"pattern": ereLiteral(anchor),
+				"line":    strconv.Itoa(line),
+			},
+			Expect: fmt.Sprintf("the flagged construct still appears at %s:%d", f.Location.Path, line),
+		}
+	case inFile == 0:
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("no trace of the flagged construct remains in %s", f.Location.Path)
+	case inRegion == 0:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("the construct moved from %s:%d (found near line %d)",
+			f.Location.Path, f.Location.StartLine, firstOut)
+	default:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("only %d of %d construct anchors still sit at %s:%d-%d",
+			inRegion, len(anchors), f.Location.Path, f.Location.StartLine, end)
+	}
+	return res, nil
+}
+
+// strongestAnchor picks the most distinctive anchor — the longest — and
+// the line it sits on, so the lock test checks one precise line.
+func strongestAnchor(anchors, lines []string, start, end int) (string, int) {
+	best, bestLine := "", start
+	for _, a := range anchors {
+		if len(a) <= len(best) {
+			continue
+		}
+		for i := start - 1; i < end && i < len(lines); i++ {
+			if strings.Contains(lines[i], a) {
+				best, bestLine = a, i+1
+				break
+			}
+		}
+	}
+	return best, bestLine
+}
+
+// ereLiteral escapes the POSIX-ERE metacharacters in s so the emitted
+// pattern matches it literally, in Go and in the generated shell test.
+func ereLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`\.^$*+?()[]{}|`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

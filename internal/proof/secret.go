@@ -1,0 +1,283 @@
+package proof
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+)
+
+// secretOracle re-checks gitleaks findings. The scan runs with --redact,
+// so the SARIF carries the rule and the line but not the value; the
+// oracle re-reads the reported line, finds the credential-shaped values
+// on it, and decides from the rule's pattern and the value's entropy.
+// Evidence records shape and metrics only — never the value itself.
+type secretOracle struct{}
+
+func (secretOracle) Name() string { return "secret" }
+
+func (secretOracle) Supports(f finding.Finding) bool {
+	return f.Tool == "gitleaks"
+}
+
+// secretRulePatterns approximates the shapes behind common gitleaks rule
+// ids. They use only POSIX-ERE constructs because the same expression is
+// copied into the reproducer, where it ends up in a shell script.
+var secretRulePatterns = map[string]*regexp.Regexp{
+	"aws-access-token":        regexp.MustCompile(`(ABIA|ACCA|AGPA|AIDA|AIPA|AKIA|ANPA|ANVA|AROA|ASCA|ASIA)[0-9A-Z]{16}`),
+	"aws-secret-key":          regexp.MustCompile(`[0-9a-zA-Z/+]{40}`),
+	"github-pat":              regexp.MustCompile(`ghp_[0-9a-zA-Z]{36}`),
+	"github-fine-grained-pat": regexp.MustCompile(`github_pat_[0-9a-zA-Z_]{22,60}`),
+	"github-oauth2":           regexp.MustCompile(`gho_[0-9a-zA-Z]{36}`),
+	"github-app-token":        regexp.MustCompile(`(ghu|ghs)_[0-9a-zA-Z]{36}`),
+	"github-refresh-token":    regexp.MustCompile(`ghr_[0-9a-zA-Z]{36}`),
+	"gitlab-pat":              regexp.MustCompile(`glpat-[0-9a-zA-Z_-]{20}`),
+	"gitlab-pt":               regexp.MustCompile(`glpat-[0-9a-zA-Z_-]{20}`),
+	"gitlab-rrt":              regexp.MustCompile(`glrt-[0-9a-zA-Z_-]{20}`),
+	"slack-access-token":      regexp.MustCompile(`xox[baprs]-[0-9a-zA-Z-]{10,48}`),
+	"slack-web-hook":          regexp.MustCompile(`hooks\.slack\.com/services/[0-9A-Za-z/]{20,}`),
+	"openai-api-key":          regexp.MustCompile(`sk-[0-9A-Za-z_-]{20,}`),
+	"stripe-access-token":     regexp.MustCompile(`[sr]k_live_[0-9a-zA-Z]{16,}`),
+	"google-api-key":          regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`),
+	"gcp-api-key":             regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`),
+	"jwt":                     regexp.MustCompile(`eyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}`),
+	"private-key":             regexp.MustCompile(`-----BEGIN [0-9A-Z ]*PRIVATE KEY`),
+}
+
+// Entropy floors, in bits per character. A value that already matches a
+// credential shape only needs to clear the low bar; a bare token must
+// look genuinely random before it counts.
+const (
+	secretRuleEntropy   = 3.0
+	secretAssignEntropy = 3.0
+	secretTokenEntropy  = 3.7
+)
+
+var (
+	// secretAssignPattern captures values assigned to secret-sounding
+	// names: password = "x", api_key: x, --token=x.
+	secretAssignPattern = regexp.MustCompile(`(?i)[A-Za-z0-9_.-]*(key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_.-]*\s*[:=]\s*["']?([^\s"';,)}\]]+)`)
+	// secretTokenPattern is the bare long-token fallback for rules with
+	// no fixed shape.
+	secretTokenPattern = regexp.MustCompile(`[0-9A-Za-z+/=_-]{20,}`)
+	// secretAnyToken is the reproducer pattern for unknown rules: the
+	// test fails while the line still holds a long token.
+	secretAnyToken = `[0-9A-Za-z+/=_-]{20,}`
+)
+
+type secretCandidate struct {
+	value string
+	line  int // 1-based
+	floor float64
+}
+
+func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Result, error) {
+	res := Result{FindingID: f.ID, Oracle: o.Name()}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
+	lines, err := readLines(dir, f.Location.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("%s no longer exists", f.Location.Path)
+		return res, nil
+	case err != nil:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("cannot read %s: %v", f.Location.Path, err)
+		return res, nil
+	}
+	if f.Location.StartLine < 1 {
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("finding has no line location in %s", f.Location.Path)
+		return res, nil
+	}
+	region := regionSlice(lines, f.Location.StartLine, f.Location.EndLine)
+	if region == nil {
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", f.Location.Path, f.Location.StartLine)
+		return res, nil
+	}
+
+	ruleRe := secretRulePatterns[f.RuleID]
+	var cands []secretCandidate
+	if ruleRe != nil {
+		for i, ln := range region {
+			for _, m := range ruleRe.FindAllString(ln, -1) {
+				cands = append(cands, secretCandidate{value: m, line: f.Location.StartLine + i, floor: secretRuleEntropy})
+			}
+		}
+		if len(cands) == 0 {
+			// The rule's shape is gone from the line. Only refute when
+			// nothing credential-like remains; a rotated value in a
+			// different shape is not ours to clear.
+			if hasLiveCandidate(genericSecretCandidates(region, f.Location.StartLine)) {
+				res.Verdict = VerdictInconclusive
+				res.Evidence = fmt.Sprintf("no %s-shaped value at %s:%d, but a credential-looking value remains",
+					f.RuleID, f.Location.Path, f.Location.StartLine)
+				return res, nil
+			}
+			res.Verdict = VerdictRefuted
+			res.Evidence = fmt.Sprintf("no %s-shaped value remains at %s:%d", f.RuleID, f.Location.Path, f.Location.StartLine)
+			return res, nil
+		}
+	} else {
+		cands = genericSecretCandidates(region, f.Location.StartLine)
+		if len(cands) == 0 {
+			res.Verdict = VerdictInconclusive
+			res.Evidence = fmt.Sprintf("cannot re-derive the reported value at %s:%d", f.Location.Path, f.Location.StartLine)
+			return res, nil
+		}
+	}
+
+	var best *secretCandidate
+	var sawPlaceholder, sawWeak bool
+	for i := range cands {
+		c := &cands[i]
+		switch {
+		case looksPlaceholder(c.value):
+			sawPlaceholder = true
+		case shannon(c.value) < c.floor:
+			sawWeak = true
+		default:
+			if best == nil || shannon(c.value) > shannon(best.value) {
+				best = c
+			}
+		}
+	}
+
+	switch {
+	case best != nil:
+		res.Verdict = VerdictConfirmed
+		res.Evidence = fmt.Sprintf("%s-shaped value still present at %s:%d (%d chars, entropy %.1f)",
+			f.RuleID, f.Location.Path, best.line, len(best.value), shannon(best.value))
+		pattern := secretAnyToken
+		if ruleRe != nil {
+			pattern = ruleRe.String()
+		}
+		res.Reproducer = &Reproducer{
+			Kind:    "secret-regex",
+			Command: []string{"grep", "-nE", pattern, f.Location.Path},
+			Files: map[string]string{
+				"path":    f.Location.Path,
+				"pattern": pattern,
+				"line":    strconv.Itoa(best.line),
+			},
+			Expect: fmt.Sprintf("a %s-shaped value is still present at %s:%d", f.RuleID, f.Location.Path, best.line),
+		}
+	case sawPlaceholder:
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("only placeholder or example values remain at %s:%d", f.Location.Path, f.Location.StartLine)
+	case ruleRe != nil && sawWeak:
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("value at %s:%d matches the %s shape but not its entropy floor",
+			f.Location.Path, f.Location.StartLine, f.RuleID)
+	default:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("no value at %s:%d is strong enough to confirm", f.Location.Path, f.Location.StartLine)
+	}
+	return res, nil
+}
+
+// genericSecretCandidates finds credential-looking values on the region
+// lines without a rule to match against: values assigned to
+// secret-sounding names, and bare long tokens that mix character classes.
+func genericSecretCandidates(region []string, startLine int) []secretCandidate {
+	var out []secretCandidate
+	for i, ln := range region {
+		for _, m := range secretAssignPattern.FindAllStringSubmatch(ln, -1) {
+			v := strings.Trim(m[2], `"'`)
+			if len(v) >= 8 {
+				out = append(out, secretCandidate{value: v, line: startLine + i, floor: secretAssignEntropy})
+			}
+		}
+		for _, m := range secretTokenPattern.FindAllString(ln, -1) {
+			if mixedClasses(m) {
+				out = append(out, secretCandidate{value: m, line: startLine + i, floor: secretTokenEntropy})
+			}
+		}
+	}
+	return out
+}
+
+// hasLiveCandidate reports whether any candidate looks like a real value
+// rather than a placeholder or padding.
+func hasLiveCandidate(cands []secretCandidate) bool {
+	for _, c := range cands {
+		if !looksPlaceholder(c.value) && shannon(c.value) >= c.floor {
+			return true
+		}
+	}
+	return false
+}
+
+// looksPlaceholder spots the values scanners flag that were never real:
+// documented examples, templates, variable references and padding.
+func looksPlaceholder(v string) bool {
+	l := strings.ToLower(v)
+	for _, mark := range []string{
+		"example", "sample", "dummy", "fake", "changeme", "change-me",
+		"replace", "your_", "your-", "insert", "placeholder", "redacted",
+		"notasecret", "not-a-secret", "xxxxx", "abcde", "asdf", "qwerty",
+		"foobar", "****",
+	} {
+		if strings.Contains(l, mark) {
+			return true
+		}
+	}
+	// variable references and templates are not literal credentials
+	if strings.HasPrefix(v, "$") || strings.HasPrefix(v, "%") ||
+		strings.HasPrefix(v, "<") || strings.HasPrefix(v, "{") ||
+		strings.Contains(v, "${") {
+		return true
+	}
+	return isRepeat(v) || isSequence(v)
+}
+
+func isRepeat(v string) bool {
+	for i := 1; i < len(v); i++ {
+		if v[i] != v[0] {
+			return false
+		}
+	}
+	return len(v) > 1
+}
+
+// isSequence spots keyboard-order padding like "1234567890" or "abcdef".
+func isSequence(v string) bool {
+	if len(v) < 4 {
+		return false
+	}
+	asc, desc := true, true
+	for i := 1; i < len(v); i++ {
+		if v[i] != v[i-1]+1 && !(v[i-1] == '9' && v[i] == '0') {
+			asc = false
+		}
+		if v[i] != v[i-1]-1 {
+			desc = false
+		}
+	}
+	return asc || desc
+}
+
+// mixedClasses keeps words and identifiers out of the token fallback: a
+// candidate needs letters plus digits or symbols to look credential-like.
+func mixedClasses(s string) bool {
+	var letter, other bool
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			letter = true
+		default:
+			other = true
+		}
+	}
+	return letter && other
+}
