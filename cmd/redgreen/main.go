@@ -15,14 +15,28 @@ import (
 )
 
 func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: redgreen scan <dir> | prove <dir> | lock [--verify] <dir>")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	commands := map[string]func(context.Context, []string) int{
+		"prove": runProve,
+		"lock":  runLock,
+	}
+	if run, ok := commands[os.Args[1]]; ok {
+		if code := run(ctx, os.Args[2:]); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) < 3 || os.Args[1] != "scan" {
-		fmt.Fprintln(os.Stderr, "usage: redgreen scan <dir>")
+		fmt.Fprintln(os.Stderr, "usage: redgreen scan <dir> | prove <dir> | lock [--verify] <dir>")
 		os.Exit(2)
 	}
 	dir := os.Args[2]
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	res, err := stage1.NewRunner(
 		stage1.NewDocker(),
