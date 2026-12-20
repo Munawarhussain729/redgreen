@@ -1,0 +1,28 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report security issues privately through GitHub's "Report a vulnerability" button
+on the Security tab of this repository. Do not open a public issue for them.
+
+Include what you found, how to reproduce it, and the version or commit. You can expect a
+first reply within a week. Fixes for confirmed issues are released as soon as they are
+ready, and reporters are credited unless they ask not to be.
+
+## Scope
+
+In scope: the redgreen CLI and its packages, including how it runs scanner containers,
+handles the project directory, runs generated tests, and calls an AI CLI.
+
+Out of scope: vulnerabilities in the third-party scanners it runs (gitleaks, trivy,
+osv-scanner, checkov, opengrep). Report those to their own projects.
+
+## Design points worth knowing
+
+- Scanner containers get the source mounted read-only, all capabilities dropped, resource
+  limits, and no network unless the tool needs it.
+- The prove and lock stages make no AI or network calls.
+- Generated regression tests are plain shell scripts that read project files. Read them
+  before you run them in CI.
+- The AI triage package sends redacted snippets to an AI CLI you are already logged into,
+  with read-only tools. redgreen never reads or forwards your login tokens.
