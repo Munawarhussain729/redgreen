@@ -7,16 +7,17 @@ scanners, confirms each finding with ordinary code (no AI in the verdict), and t
 confirmed finding into a small test that fails while the bug exists and passes once you
 fix it. Red to green.
 
-> Status: early (v0.2). The scan, prove and lock commands work end to end. AI triage and
-> report generation exist as packages but are not wired into the CLI yet. Expect rough edges.
+> Status: early (v0.2). Expect rough edges.
 
 ## How it works
 
 ```
 redgreen scan <dir>            # run scanners in Docker, merge into .redgreen/findings.sarif
+redgreen triage <dir>          # judge findings with a local AI CLI -> .redgreen/triaged.json
 redgreen prove <dir>           # re-check each finding with a non-AI oracle -> .redgreen/proofs.json
 redgreen lock <dir>            # write a red test per confirmed finding into .redgreen/tests/
 redgreen lock --verify <dir>   # re-run the saved tests: green means fixed, red means still there
+redgreen report <dir>          # write .redgreen/report.md and .redgreen/report.sarif
 ```
 
 1. **Find.** gitleaks, trivy, osv-scanner, checkov and opengrep run as containers with the
@@ -42,7 +43,9 @@ go install github.com/Munawarhussain729/redgreen/cmd/redgreen@latest
 
 ```
 redgreen scan .
+redgreen triage .
 redgreen prove .
+redgreen report .
 redgreen lock .
 # fix something, then
 redgreen lock --verify .
@@ -56,9 +59,9 @@ or commit `.redgreen/tests/` if you want the regression tests in your repo.
 - Scanners run locally in containers. trivy fetches its vulnerability database, osv-scanner
   queries osv.dev with package names and versions, and opengrep downloads its rule set.
 - The prove and lock stages make no AI calls and no network calls.
-- The triage package sends redacted snippets to an AI CLI you already use and are logged
+- `redgreen triage` sends redacted snippets to an AI CLI you already use and are logged
   into (currently Claude Code, read-only tools only). redgreen never reads or forwards your
-  login tokens. It is not part of the CLI yet.
+  login tokens.
 
 ## Known limits
 
@@ -70,8 +73,7 @@ or commit `.redgreen/tests/` if you want the regression tests in your repo.
 
 ## Roadmap
 
-CLI wiring for triage and reports, more oracles and test generators, an MCP server mode,
-and an optional Claude Code skill.
+More oracles and test generators, an MCP server mode, and an optional Claude Code skill.
 
 ## License
 
