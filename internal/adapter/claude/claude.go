@@ -78,15 +78,16 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 	// A successful answer is the model's own text, which can mention
 	// rate limits or billing when the finding is about them. Only look
 	// for quota markers when the run actually failed.
-	if err != nil || isErrorEnvelope(stdout) {
+	if err != nil || isErrorEnvelope(stdout) || !hasAnswer(stdout) {
 		if isQuota(stdout, stderr, err) {
 			return adapter.Response{}, adapter.ErrQuota
 		}
 		if err != nil {
 			return adapter.Response{}, runError(stdout, stderr, err)
 		}
-		msg, _ := envelopeError(stdout)
-		return adapter.Response{}, msg
+		if msg, ok := envelopeError(stdout); ok {
+			return adapter.Response{}, msg
+		}
 	}
 	return adapter.Response{Text: string(stdout)}, nil
 }
@@ -197,4 +198,13 @@ func isQuota(stdout, stderr []byte, err error) bool {
 func isErrorEnvelope(stdout []byte) bool {
 	_, ok := envelopeError(stdout)
 	return ok
+}
+
+// hasAnswer reports whether stdout is a CLI envelope carrying the
+// model's answer, as opposed to an error body or unstructured output.
+func hasAnswer(stdout []byte) bool {
+	var env struct {
+		Result *string `json:"result"`
+	}
+	return json.Unmarshal(stdout, &env) == nil && env.Result != nil
 }
