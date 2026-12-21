@@ -59,9 +59,11 @@ or commit `.redgreen/tests/` if you want the regression tests in your repo.
 - Scanners run locally in containers. trivy fetches its vulnerability database, osv-scanner
   queries osv.dev with package names and versions, and opengrep downloads its rule set.
 - The prove and lock stages make no AI calls and no network calls.
-- `redgreen triage` sends redacted snippets to an AI CLI you already use and are logged
-  into (currently Claude Code, read-only tools only). redgreen never reads or forwards your
-  login tokens.
+- `redgreen triage` sends redacted finding details to an AI CLI you already use and are
+  logged into (currently Claude Code). That CLI runs with read-only file tools inside the
+  scanned directory, so it can read files there to judge a finding; redaction applies to the
+  prompt, not to what the tool reads. Skip `triage` on code you cannot share with that
+  provider. redgreen never reads or forwards your login tokens.
 
 ## Known limits
 

@@ -24,5 +24,7 @@ osv-scanner, checkov, opengrep). Report those to their own projects.
 - The prove and lock stages make no AI or network calls.
 - Generated regression tests are plain shell scripts that read project files. Read them
   before you run them in CI.
-- The AI triage package sends redacted snippets to an AI CLI you are already logged into,
-  with read-only tools. redgreen never reads or forwards your login tokens.
+- The AI triage package sends redacted finding details to an AI CLI you are already logged
+  into. That CLI has read-only file tools inside the scanned directory, so it may read files
+  there; redaction covers the prompt, not what the tool reads. redgreen never reads or
+  forwards your login tokens.
