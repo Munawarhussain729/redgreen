@@ -7,11 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
-
-	"github.com/Munawarhussain729/redgreen/internal/sarif"
-	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
 const usage = "usage: redgreen scan <dir> | triage <dir> | prove <dir> | lock [--verify] <dir> | report <dir>"
@@ -25,6 +21,7 @@ func main() {
 	defer stop()
 
 	commands := map[string]func(context.Context, []string) int{
+		"scan":   runScan,
 		"triage": runTriage,
 		"prove":  runProve,
 		"lock":   runLock,
@@ -36,38 +33,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) < 3 || os.Args[1] != "scan" {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
-	}
-	dir := os.Args[2]
-
-	res, err := stage1.NewRunner(
-		stage1.NewDocker(),
-		stage1.NewCache(dir),
-	).Run(ctx, dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "scan:", err)
-		os.Exit(1)
-	}
-
-	out := filepath.Join(dir, ".redgreen", "findings.sarif")
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, "scan:", err)
-		os.Exit(1)
-	}
-	data, err := sarif.Write(res.Findings)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "scan:", err)
-		os.Exit(1)
-	}
-	if err := os.WriteFile(out, data, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "scan:", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("%d findings (%d tools ran) -> %s\n", len(res.Findings), len(res.Ran), out)
-	for _, s := range res.Skipped {
-		fmt.Printf("skipped %s: %s\n", s.Tool, s.Reason)
-	}
+	fmt.Fprintln(os.Stderr, usage)
+	os.Exit(2)
 }

@@ -21,51 +21,76 @@ const (
 	reportSARIFFile = ".redgreen/report.sarif"
 )
 
+// reportSummary is the result of one report run; it doubles as the MCP
+// tool's structured output.
+type reportSummary struct {
+	Total        int    `json:"total"`
+	Confirmed    int    `json:"confirmed"`
+	Dismissed    int    `json:"dismissed"`
+	Untriaged    int    `json:"untriaged"`
+	MarkdownPath string `json:"markdownPath"`
+	SARIFPath    string `json:"sarifPath"`
+}
+
+func (s *reportSummary) text() string {
+	return fmt.Sprintf("%d findings (%d confirmed, %d dismissed, %d untriaged) -> %s, %s",
+		s.Total, s.Confirmed, s.Dismissed, s.Untriaged, s.MarkdownPath, s.SARIFPath)
+}
+
 func runReport(_ context.Context, args []string) int {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: redgreen report <dir>")
 		return 2
 	}
-	dir := args[0]
-
-	findings, err := loadReportFindings(dir)
+	s, err := reportDir(args[0])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "report:", err)
 		return 1
+	}
+	fmt.Println(s.text())
+	return 0
+}
+
+// reportDir merges triage and proof state into
+// dir/.redgreen/report.md and dir/.redgreen/report.sarif.
+func reportDir(dir string) (*reportSummary, error) {
+	findings, err := loadReportFindings(dir)
+	if err != nil {
+		return nil, err
 	}
 
 	records, err := store.Load(dir)
 	if err == nil {
 		findings = mergeProofs(findings, records)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(os.Stderr, "report:", err)
-		return 1
+		return nil, err
 	}
 
 	mdPath := filepath.Join(dir, reportMDFile)
 	sarifPath := filepath.Join(dir, reportSARIFFile)
 	if err := os.MkdirAll(filepath.Dir(mdPath), 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, "report:", err)
-		return 1
+		return nil, err
 	}
 	if err := os.WriteFile(mdPath, []byte(report.Markdown(findings)), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "report:", err)
-		return 1
+		return nil, err
 	}
 	sarifData, err := report.SARIF(findings)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "report:", err)
-		return 1
+		return nil, err
 	}
 	if err := os.WriteFile(sarifPath, sarifData, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "report:", err)
-		return 1
+		return nil, err
 	}
 
 	s := report.Summarize(findings)
-	fmt.Printf("%d findings (%d confirmed, %d dismissed, %d untriaged) -> %s, %s\n",
-		s.Total, s.Confirmed, s.Dismissed, s.Untriaged, mdPath, sarifPath)
-	return 0
+	return &reportSummary{
+		Total:        s.Total,
+		Confirmed:    s.Confirmed,
+		Dismissed:    s.Dismissed,
+		Untriaged:    s.Untriaged,
+		MarkdownPath: mdPath,
+		SARIFPath:    sarifPath,
+	}, nil
 }
 
 func loadReportFindings(dir string) ([]finding.Finding, error) {

@@ -41,9 +41,9 @@ type Saved struct {
 // Rejected describes a test that passed on the vulnerable tree. It is a
 // bug in the reproducer, so the test is not kept.
 type Rejected struct {
-	FindingID string
-	Path      string
-	Reason    string
+	FindingID string `json:"findingId"`
+	Path      string `json:"path"`
+	Reason    string `json:"reason"`
 }
 
 // Report is the outcome of a lock or verify run.
