@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/Munawarhussain729/redgreen/internal/mcp"
+)
+
+const serverVersion = "0.2.0"
+
+func runMCP(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	root := fs.String("root", "", "only allow tools on directories under this root (default: working directory)")
+	allowTriage := fs.Bool("allow-triage", false, "also serve redgreen_triage, which sends redacted findings to an AI CLI")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage]")
+		return 2
+	}
+	base := *root
+	if base == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "mcp:", err)
+			return 1
+		}
+		base = wd
+	}
+
+	srv, err := mcp.NewServer("redgreen", serverVersion, base)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mcp:", err)
+		return 1
+	}
+	tools := mcpTools(*allowTriage)
+	for _, t := range tools {
+		srv.Register(t)
+	}
+
+	// Stdout carries protocol messages only, so this goes to stderr.
+	fmt.Fprintf(os.Stderr, "mcp: serving %d tools, root %s\n", len(tools), base)
+	if err := srv.Serve(ctx, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "mcp:", err)
+		return 1
+	}
+	return 0
+}
+
+func mcpTools(allowTriage bool) []mcp.Tool {
+	tools := []mcp.Tool{
+		{
+			Name:        "redgreen_scan",
+			Description: "run the scanners and write .redgreen/findings.sarif",
+			Run:         toolScan,
+		},
+		{
+			Name:        "redgreen_prove",
+			Description: "re-check each finding with non-AI oracles and write .redgreen/proofs.json",
+			Run:         toolProve,
+		},
+		{
+			Name:        "redgreen_lock",
+			Description: "write a red regression test per confirmed finding into .redgreen/tests/",
+			Run:         toolLock,
+		},
+		{
+			Name:        "redgreen_verify",
+			Description: "re-run the saved regression tests: green means fixed, red means still there",
+			Run:         toolVerify,
+		},
+		{
+			Name:        "redgreen_report",
+			Description: "write .redgreen/report.md and .redgreen/report.sarif",
+			Run:         toolReport,
+		},
+	}
+	if allowTriage {
+		tools = append(tools, mcp.Tool{
+			Name:        "redgreen_triage",
+			Description: "judge findings with a local AI CLI (sends redacted finding details to that provider)",
+			Run:         toolTriage,
+		})
+	}
+	return tools
+}
+
+func toolScan(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := scanDir(ctx, dir)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
+
+func toolProve(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := proveDir(ctx, dir)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
+
+func toolLock(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := lockDir(ctx, dir, false)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
+
+func toolVerify(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := lockDir(ctx, dir, true)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
+
+func toolReport(_ context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := reportDir(dir)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
+
+func toolTriage(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+	s, err := triageDir(ctx, dir, 0, 0)
+	if err != nil {
+		return mcp.Result{}, err
+	}
+	return mcp.Result{Text: s.text(), Structured: s}, nil
+}
