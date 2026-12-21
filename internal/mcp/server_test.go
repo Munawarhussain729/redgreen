@@ -1,0 +1,283 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func newTestServer(t *testing.T, root string) *Server {
+	t.Helper()
+	s, err := NewServer("redgreen", "test", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// serve feeds newline-delimited input through the server and decodes
+// every response line into a generic map.
+func serve(t *testing.T, s *Server, input string) []map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	var resps []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("bad response line %q: %v", line, err)
+		}
+		resps = append(resps, m)
+	}
+	return resps
+}
+
+func request(id string, method, params string) string {
+	if params == "" {
+		params = "{}"
+	}
+	return `{"jsonrpc":"2.0","id":` + id + `,"method":"` + method + `","params":` + params + "}\n"
+}
+
+func echoTool(name string) Tool {
+	return Tool{
+		Name:        name,
+		Description: "echo the resolved dir",
+		Run: func(_ context.Context, dir string, _ json.RawMessage) (Result, error) {
+			return Result{Text: "dir " + dir, Structured: map[string]any{"dir": dir}}, nil
+		},
+	}
+}
+
+func TestInitialize(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, request("1", "initialize",
+		`{"protocolVersion":"2025-03-26","clientInfo":{"name":"test","version":"0"},"capabilities":{}}`))
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	res, ok := resps[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("no result: %v", resps[0])
+	}
+	if res["protocolVersion"] != "2025-03-26" {
+		t.Fatalf("protocolVersion: %v", res["protocolVersion"])
+	}
+	info, ok := res["serverInfo"].(map[string]any)
+	if !ok || info["name"] != "redgreen" {
+		t.Fatalf("serverInfo: %v", res["serverInfo"])
+	}
+}
+
+func TestInitializeUnknownVersion(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, request("1", "initialize", `{"protocolVersion":"1999-01-01"}`))
+	res := resps[0]["result"].(map[string]any)
+	if res["protocolVersion"] != protocolVersion {
+		t.Fatalf("protocolVersion: %v", res["protocolVersion"])
+	}
+}
+
+func TestPing(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, request("1", "ping", ""))
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	res, ok := resps[0]["result"].(map[string]any)
+	if !ok || len(res) != 0 {
+		t.Fatalf("ping result: %v", resps[0]["result"])
+	}
+}
+
+func TestNotificationsGetNoAnswer(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	input := `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}` + "\n" +
+		request("1", "ping", "")
+	resps := serve(t, s, input)
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+}
+
+func TestUnknownMethod(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, request("7", "bogus/method", ""))
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	e, ok := resps[0]["error"].(map[string]any)
+	if !ok || e["code"] != float64(codeMethodNotFound) {
+		t.Fatalf("error: %v", resps[0])
+	}
+	if resps[0]["id"] != float64(7) {
+		t.Fatalf("id: %v", resps[0]["id"])
+	}
+}
+
+func TestParseError(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, "this is not json\n")
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	e, ok := resps[0]["error"].(map[string]any)
+	if !ok || e["code"] != float64(codeParse) {
+		t.Fatalf("error: %v", resps[0])
+	}
+	if resps[0]["id"] != nil {
+		t.Fatalf("id should be null: %v", resps[0]["id"])
+	}
+}
+
+func TestToolsList(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	s.Register(echoTool("redgreen_scan"))
+	s.Register(echoTool("redgreen_prove"))
+	resps := serve(t, s, request("1", "tools/list", ""))
+	res := resps[0]["result"].(map[string]any)
+	tools, ok := res["tools"].([]any)
+	if !ok || len(tools) != 2 {
+		t.Fatalf("tools: %v", res["tools"])
+	}
+	first := tools[0].(map[string]any)
+	if first["name"] != "redgreen_scan" {
+		t.Fatalf("first tool: %v", first["name"])
+	}
+	schema, ok := first["inputSchema"].(map[string]any)
+	if !ok || schema["type"] != "object" {
+		t.Fatalf("inputSchema: %v", first["inputSchema"])
+	}
+}
+
+func TestToolsCall(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	s.Register(echoTool("redgreen_scan"))
+	resps := serve(t, s, request(`"id-1"`, "tools/call",
+		`{"name":"redgreen_scan","arguments":{"dir":"`+root+`"}}`))
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	res := resps[0]["result"].(map[string]any)
+	content := res["content"].([]any)
+	text := content[0].(map[string]any)["text"].(string)
+	if !strings.HasPrefix(text, "dir ") {
+		t.Fatalf("text: %q", text)
+	}
+	if _, ok := res["structuredContent"].(map[string]any); !ok {
+		t.Fatalf("structuredContent: %v", res["structuredContent"])
+	}
+	if res["isError"] == true {
+		t.Fatalf("unexpected isError: %v", res)
+	}
+}
+
+func TestToolsCallUnknownTool(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	resps := serve(t, s, request("1", "tools/call", `{"name":"nope","arguments":{"dir":"."}}`))
+	e, ok := resps[0]["error"].(map[string]any)
+	if !ok || e["code"] != float64(codeInvalidParams) {
+		t.Fatalf("error: %v", resps[0])
+	}
+}
+
+func TestToolsCallMissingDir(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	s.Register(echoTool("redgreen_scan"))
+	resps := serve(t, s, request("1", "tools/call", `{"name":"redgreen_scan","arguments":{}}`))
+	e, ok := resps[0]["error"].(map[string]any)
+	if !ok || e["code"] != float64(codeInvalidParams) {
+		t.Fatalf("error: %v", resps[0])
+	}
+}
+
+func TestToolsCallDirOutsideRoot(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Dir(root)
+	s := newTestServer(t, root)
+	s.Register(echoTool("redgreen_scan"))
+	for _, dir := range []string{
+		root + "/../" + filepath.Base(root) + "-sibling",
+		filepath.Join(parent, filepath.Base(root)+"-sibling"),
+	} {
+		resps := serve(t, s, request("1", "tools/call",
+			`{"name":"redgreen_scan","arguments":{"dir":"`+dir+`"}}`))
+		res := resps[0]["result"].(map[string]any)
+		if res["isError"] != true {
+			t.Fatalf("dir %q should be refused: %v", dir, res)
+		}
+	}
+}
+
+func TestToolsCallDirSymlinkEscape(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{root, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(t, root)
+	s.Register(echoTool("redgreen_scan"))
+	resps := serve(t, s, request("1", "tools/call",
+		`{"name":"redgreen_scan","arguments":{"dir":"`+link+`"}}`))
+	res := resps[0]["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("symlinked dir should be refused: %v", res)
+	}
+}
+
+func TestCancelRunningTool(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	s.Register(Tool{
+		Name: "slow",
+		Run: func(ctx context.Context, dir string, _ json.RawMessage) (Result, error) {
+			<-ctx.Done()
+			return Result{}, ctx.Err()
+		},
+	})
+	input := request("1", "tools/call", `{"name":"slow","arguments":{"dir":"`+root+`"}}`) +
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}` + "\n"
+	resps := serve(t, s, input)
+	if len(resps) != 1 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	res := resps[0]["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("cancelled call should come back as isError: %v", res)
+	}
+}
+
+func TestToolErrorIsResultNotCrash(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	s.Register(Tool{
+		Name: "boom",
+		Run: func(_ context.Context, _ string, _ json.RawMessage) (Result, error) {
+			return Result{}, os.ErrNotExist
+		},
+	})
+	resps := serve(t, s, request("1", "tools/call",
+		`{"name":"boom","arguments":{"dir":"`+root+`"}}`))
+	res := resps[0]["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("tool error should be an isError result: %v", res)
+	}
+}
