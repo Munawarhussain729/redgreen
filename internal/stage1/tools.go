@@ -66,10 +66,11 @@ var tools = []toolSpec{
 		name:  "checkov",
 		image: "bridgecrew/checkov:3.4.15",
 		// static IaC checks run offline; --soft-fail keeps a findings
-		// run from looking like a crash
+		// run from looking like a crash. checkov treats the output path
+		// as a directory and writes results_sarif.sarif inside it
 		args: []string{
 			"-d", "/src", "-o", "sarif",
-			"--output-file-path", "/out/checkov.sarif", "--soft-fail",
+			"--output-file-path", "/out", "--soft-fail",
 		},
 	},
 	{
