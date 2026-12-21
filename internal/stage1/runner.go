@@ -100,7 +100,10 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		// The container runs as the invoking user, so the cache mount
 		// has to exist and be writable before docker would create it
 		// as root.
-		db := filepath.Join(r.cache.dir, "trivy-db")
+		db, err := r.trivyDBDir()
+		if err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(db, 0o777); err != nil {
 			return nil, err
 		}
@@ -146,9 +149,26 @@ func (r *Runner) mounts(t toolSpec, src, outDir string) []Mount {
 	if t.name == "trivy" {
 		// persistent vuln DB; survives container removal, so repeat
 		// scans skip the multi-hundred-MB download
-		m = append(m, Mount{Source: filepath.Join(r.cache.dir, "trivy-db"), Target: "/cache"})
+		db, err := r.trivyDBDir()
+		if err == nil {
+			m = append(m, Mount{Source: db, Target: "/cache"})
+		}
 	}
 	return m
+}
+
+func (r *Runner) trivyDBDir() (string, error) {
+	if dir := os.Getenv("REDGREEN_CACHE_DIR"); dir != "" {
+		return filepath.Join(dir, "trivy-db"), nil
+	}
+	base, err := os.UserCacheDir()
+	if err == nil && base != "" {
+		return filepath.Join(base, "redgreen", "trivy-db"), nil
+	}
+	if r.cache != nil && r.cache.dir != "" {
+		return filepath.Join(r.cache.dir, "trivy-db"), nil
+	}
+	return "", fmt.Errorf("cannot resolve trivy cache dir")
 }
 
 // collectSARIF parses every *.sarif file a tool dropped in its out dir
