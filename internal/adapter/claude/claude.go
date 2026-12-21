@@ -75,13 +75,17 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 	args = append(args, "--", req.Prompt)
 
 	stdout, stderr, err := a.run.Run(ctx, a.bin, args, req.WorkDir)
-	if isQuota(stdout, stderr, err) {
-		return adapter.Response{}, adapter.ErrQuota
-	}
-	if err != nil {
-		return adapter.Response{}, runError(stdout, stderr, err)
-	}
-	if msg, ok := envelopeError(stdout); ok {
+	// A successful answer is the model's own text, which can mention
+	// rate limits or billing when the finding is about them. Only look
+	// for quota markers when the run actually failed.
+	if err != nil || isErrorEnvelope(stdout) {
+		if isQuota(stdout, stderr, err) {
+			return adapter.Response{}, adapter.ErrQuota
+		}
+		if err != nil {
+			return adapter.Response{}, runError(stdout, stderr, err)
+		}
+		msg, _ := envelopeError(stdout)
 		return adapter.Response{}, msg
 	}
 	return adapter.Response{Text: string(stdout)}, nil
@@ -188,4 +192,9 @@ func isQuota(stdout, stderr []byte, err error) bool {
 		}
 	}
 	return false
+}
+
+func isErrorEnvelope(stdout []byte) bool {
+	_, ok := envelopeError(stdout)
+	return ok
 }

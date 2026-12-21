@@ -146,3 +146,15 @@ func TestName(t *testing.T) {
 		t.Fatalf("name: %q", a.Name())
 	}
 }
+
+func TestSuccessfulAnswerMentioningQuotaIsNotAQuotaError(t *testing.T) {
+	out := `{"is_error":false,"subtype":"success","result":"{\"findings\":[{\"id\":\"a\",\"rationale\":\"no rate limit and no billing quota on the endpoint\"}]}"}`
+	a := &Adapter{bin: "claude", run: &fakeRunner{stdout: []byte(out)}}
+	resp, err := a.Run(context.Background(), adapter.Request{Prompt: "x"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if resp.Text != out {
+		t.Errorf("Text = %q", resp.Text)
+	}
+}
