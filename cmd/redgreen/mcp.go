@@ -10,8 +10,6 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/mcp"
 )
 
-const serverVersion = "0.2.0"
-
 func runMCP(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -34,7 +32,7 @@ func runMCP(ctx context.Context, args []string) int {
 		base = wd
 	}
 
-	srv, err := mcp.NewServer("redgreen", serverVersion, base)
+	srv, err := mcp.NewServer("redgreen", version, base)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mcp:", err)
 		return 1
