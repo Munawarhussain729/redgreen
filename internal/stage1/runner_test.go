@@ -208,3 +208,26 @@ func TestRunnerKeepsFindingsOnNonZeroExit(t *testing.T) {
 		t.Fatalf("tool wrongly skipped: %v", res.Skipped)
 	}
 }
+
+const cleanReport = `{
+  "version": "2.1.0",
+  "runs": [{"tool": {"driver": {"name": "toolc"}}, "results": []}]
+}`
+
+func TestRunnerCleanScanIsNotSkipped(t *testing.T) {
+	fake := &fakeDocker{
+		digests: map[string]string{"img/c:v1": "sha256:c"},
+		reports: map[string]string{"img/c:v1": cleanReport},
+	}
+	r, _ := newTestRunner(t, fake, []toolSpec{{name: "toolc", image: "img/c:v1"}})
+	res, err := r.Run(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(res.Ran) != 1 || res.Ran[0] != "toolc" {
+		t.Errorf("Ran = %v, want [toolc]", res.Ran)
+	}
+	if len(res.Skipped) != 0 {
+		t.Errorf("Skipped = %v, want none", res.Skipped)
+	}
+}
