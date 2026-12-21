@@ -54,6 +54,22 @@ redgreen lock --verify .
 Everything is written under `.redgreen/` in the scanned directory. Add it to `.gitignore`,
 or commit `.redgreen/tests/` if you want the regression tests in your repo.
 
+## MCP server
+
+`redgreen mcp` runs the pipeline as MCP tools over stdio, so an agent can drive it
+directly:
+
+```
+claude mcp add redgreen -- redgreen mcp --root ~/Projects/yourrepo
+```
+
+Tools: `redgreen_scan`, `redgreen_prove`, `redgreen_lock`, `redgreen_verify` and
+`redgreen_report`. Each takes a `dir` and returns a short summary plus structured
+counts. `--root` bounds which directories the tools may touch (default: the working
+directory); anything outside it is refused. `redgreen_triage` is off by default
+because it sends redacted findings to an AI CLI — start with `--allow-triage` to
+expose it.
+
 ## What leaves your machine
 
 - Scanners run locally in containers. trivy fetches its vulnerability database, osv-scanner
@@ -96,7 +112,7 @@ will vary with project size and network speed.
 
 ## Roadmap
 
-More oracles and test generators, an MCP server mode, and an optional Claude Code skill.
+More oracles and test generators, and an optional Claude Code skill.
 
 ## License
 
