@@ -226,3 +226,15 @@ func TestRunRedactsPrompt(t *testing.T) {
 		t.Fatalf("expected redaction marker in prompt: %s", prompt)
 	}
 }
+
+func TestParseVerdictsUnwrapsCLIEnvelope(t *testing.T) {
+	text := `{"type":"result","result":"{\"findings\":[{\"id\":\"a1\",\"exploitable\":true,\"reachable\":true,\"severity\":\"high\",\"rationale\":\"reachable from the handler\"}]}"}`
+	got, err := parseVerdicts(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, ok := got["a1"]
+	if !ok || !v.Exploitable || v.Severity != "high" {
+		t.Fatalf("unexpected verdicts: %+v", got)
+	}
+}
