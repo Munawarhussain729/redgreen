@@ -71,8 +71,13 @@ type artifactLocation struct {
 }
 
 type region struct {
-	StartLine int `json:"startLine,omitempty"`
-	EndLine   int `json:"endLine,omitempty"`
+	StartLine int      `json:"startLine,omitempty"`
+	EndLine   int      `json:"endLine,omitempty"`
+	Snippet   *snippet `json:"snippet,omitempty"`
+}
+
+type snippet struct {
+	Text string `json:"text"`
 }
 
 // Parse reads a SARIF report and returns one finding per result.
@@ -120,6 +125,14 @@ func toFinding(toolName string, res result, meta map[string]rule) finding.Findin
 		if pl.Region != nil {
 			f.Location.StartLine = pl.Region.StartLine
 			f.Location.EndLine = pl.Region.EndLine
+			// the snippet is the flagged code itself; oracles anchor on
+			// it instead of guessing at the message prose
+			if pl.Region.Snippet != nil && strings.TrimSpace(pl.Region.Snippet.Text) != "" {
+				if f.Properties == nil {
+					f.Properties = map[string]string{}
+				}
+				f.Properties["snippet"] = pl.Region.Snippet.Text
+			}
 		}
 	}
 	return f
