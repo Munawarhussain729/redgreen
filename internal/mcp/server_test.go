@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestServer(t *testing.T, root string) *Server {
@@ -313,6 +315,84 @@ func TestMissingDirRejected(t *testing.T) {
 	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(text, "no such file") {
 		t.Fatalf("error: %q", text)
+	}
+}
+
+func TestSameDirCallsSerialize(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	var mu sync.Mutex
+	var events []string
+	s.Register(Tool{
+		Name: "poke",
+		Run: func(_ context.Context, _ string, _ json.RawMessage) (Result, error) {
+			mu.Lock()
+			events = append(events, "start")
+			mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			events = append(events, "end")
+			mu.Unlock()
+			return Result{Text: "ok"}, nil
+		},
+	})
+	input := request("1", "tools/call", `{"name":"poke","arguments":{"dir":"`+root+`"}}`) +
+		request("2", "tools/call", `{"name":"poke","arguments":{"dir":"`+root+`"}}`)
+	resps := serve(t, s, input)
+	if len(resps) != 2 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	if !slices.Equal(events, []string{"start", "end", "start", "end"}) {
+		t.Fatalf("calls on one dir were not serialized: %v", events)
+	}
+}
+
+func TestDifferentDirsRunInParallel(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	dirB := filepath.Join(base, "b")
+	for _, d := range []string{dirA, dirB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newTestServer(t, base)
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	s.Register(Tool{
+		Name: "block",
+		Run: func(ctx context.Context, dir string, _ json.RawMessage) (Result, error) {
+			started <- dir
+			select {
+			case <-release:
+				return Result{Text: "ok"}, nil
+			case <-ctx.Done():
+				return Result{}, ctx.Err()
+			}
+		},
+	})
+
+	// If both tools started before either finished, the runs overlapped.
+	var parallel atomic.Int32
+	go func() {
+		<-started
+		parallel.Add(1)
+		select {
+		case <-started:
+			parallel.Add(1)
+		case <-time.After(3 * time.Second):
+		}
+		close(release)
+	}()
+
+	input := request("1", "tools/call", `{"name":"block","arguments":{"dir":"`+dirA+`"}}`) +
+		request("2", "tools/call", `{"name":"block","arguments":{"dir":"`+dirB+`"}}`)
+	resps := serve(t, s, input)
+	if len(resps) != 2 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	if parallel.Load() != 2 {
+		t.Fatal("tools on different dirs did not run in parallel")
 	}
 }
 

@@ -63,6 +63,7 @@ type Server struct {
 	mu       sync.Mutex
 	out      io.Writer
 	inflight map[string]context.CancelFunc
+	locks    map[string]*sync.Mutex
 	wg       sync.WaitGroup
 }
 
@@ -83,6 +84,7 @@ func NewServer(name, version, root string) (*Server, error) {
 		root:     resolved,
 		byName:   map[string]Tool{},
 		inflight: map[string]context.CancelFunc{},
+		locks:    map[string]*sync.Mutex{},
 	}, nil
 }
 
@@ -337,6 +339,11 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 	if err != nil {
 		return errorResult(err), nil
 	}
+	unlock := s.dirLock(dir)
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return errorResult(err), nil
+	}
 	res, err := t.Run(ctx, dir, p.Arguments)
 	if err != nil {
 		return errorResult(err), nil
@@ -391,6 +398,20 @@ func (s *Server) resolveDir(dir string) (string, error) {
 		return "", fmt.Errorf("dir %q is outside the server root", arg)
 	}
 	return resolved, nil
+}
+
+// dirLock serializes tool calls on the same resolved directory so
+// parallel requests cannot race on .redgreen state.
+func (s *Server) dirLock(dir string) func() {
+	s.mu.Lock()
+	l, ok := s.locks[dir]
+	if !ok {
+		l = &sync.Mutex{}
+		s.locks[dir] = l
+	}
+	s.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 func (s *Server) write(resp response) {
