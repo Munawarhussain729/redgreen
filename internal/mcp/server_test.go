@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -203,19 +205,29 @@ func TestToolsCallMissingDir(t *testing.T) {
 }
 
 func TestToolsCallDirOutsideRoot(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Dir(root)
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	sibling := filepath.Join(base, "sibling")
+	for _, d := range []string{root, sibling} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := newTestServer(t, root)
 	s.Register(echoTool("redgreen_scan"))
 	for _, dir := range []string{
-		root + "/../" + filepath.Base(root) + "-sibling",
-		filepath.Join(parent, filepath.Base(root)+"-sibling"),
+		root + "/../sibling",
+		sibling,
 	} {
 		resps := serve(t, s, request("1", "tools/call",
 			`{"name":"redgreen_scan","arguments":{"dir":"`+dir+`"}}`))
 		res := resps[0]["result"].(map[string]any)
 		if res["isError"] != true {
 			t.Fatalf("dir %q should be refused: %v", dir, res)
+		}
+		text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(text, "outside the server root") {
+			t.Fatalf("dir %q error: %q", dir, text)
 		}
 	}
 }
@@ -240,6 +252,67 @@ func TestToolsCallDirSymlinkEscape(t *testing.T) {
 	res := resps[0]["result"].(map[string]any)
 	if res["isError"] != true {
 		t.Fatalf("symlinked dir should be refused: %v", res)
+	}
+	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "outside the server root") {
+		t.Fatalf("error: %q", text)
+	}
+}
+
+func TestRelativeDirResolvesAgainstRoot(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantSub, err := filepath.EvalSymlinks(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	var mu sync.Mutex
+	s := newTestServer(t, root)
+	s.Register(Tool{
+		Name: "echo",
+		Run: func(_ context.Context, dir string, _ json.RawMessage) (Result, error) {
+			mu.Lock()
+			got = append(got, dir)
+			mu.Unlock()
+			return Result{Text: "ok"}, nil
+		},
+	})
+	input := request("1", "tools/call", `{"name":"echo","arguments":{"dir":"sub"}}`) +
+		request("2", "tools/call", `{"name":"echo","arguments":{"dir":"."}}`)
+	resps := serve(t, s, input)
+	if len(resps) != 2 {
+		t.Fatalf("responses: %d", len(resps))
+	}
+	want := []string{wantSub, wantRoot}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("resolved dirs: %v, want %v", got, want)
+	}
+}
+
+func TestMissingDirRejected(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	s.Register(echoTool("redgreen_scan"))
+	resps := serve(t, s, request("1", "tools/call",
+		`{"name":"redgreen_scan","arguments":{"dir":"`+filepath.Join(root, "nope")+`"}}`))
+	res := resps[0]["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("missing dir should be refused: %v", res)
+	}
+	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "no such file") {
+		t.Fatalf("error: %q", text)
 	}
 }
 

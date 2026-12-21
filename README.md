@@ -66,7 +66,8 @@ claude mcp add redgreen -- redgreen mcp --root ~/Projects/yourrepo
 Tools: `redgreen_scan`, `redgreen_prove`, `redgreen_lock`, `redgreen_verify` and
 `redgreen_report`. Each takes a `dir` and returns a short summary plus structured
 counts. `--root` bounds which directories the tools may touch (default: the working
-directory); anything outside it is refused. `redgreen_triage` is off by default
+directory); relative `dir` values resolve against the root and anything outside it
+is refused. `redgreen_triage` is off by default
 because it sends redacted findings to an AI CLI — start with `--allow-triage` to
 expose it.
 

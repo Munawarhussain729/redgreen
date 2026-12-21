@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -273,7 +274,7 @@ var dirSchema = map[string]any{
 	"properties": map[string]any{
 		"dir": map[string]any{
 			"type":        "string",
-			"description": "project directory, inside the server root",
+			"description": "project directory, inside the server root; relative paths resolve against the root",
 		},
 	},
 }
@@ -366,22 +367,30 @@ func (s *Server) notify(msg message) {
 	s.mu.Unlock()
 }
 
-// resolveDir checks dir against the root. Symlinks are resolved so a
-// linked path cannot escape; a dir that does not exist yet is checked
-// lexically and the tool reports the missing path itself.
+// resolveDir checks dir against the root. Relative paths resolve
+// against the root, symlinks are resolved so a linked path cannot
+// escape, and a dir that does not exist is refused — tools must never
+// create their target.
 func (s *Server) resolveDir(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
+	arg := dir
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(s.root, dir)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(dir))
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+		if err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("dir %q is not a directory", arg)
 	}
-	rel, err := filepath.Rel(s.root, abs)
+	rel, err := filepath.Rel(s.root, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("dir %q is outside the server root", dir)
+		return "", fmt.Errorf("dir %q is outside the server root", arg)
 	}
-	return abs, nil
+	return resolved, nil
 }
 
 func (s *Server) write(resp response) {
