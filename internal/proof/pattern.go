@@ -12,11 +12,13 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
 
-// patternOracle re-checks opengrep and checkov findings. Neither report
-// carries the matched snippet in the fields we keep, so the oracle works
-// from the anchors the message does carry — quoted fragments, call sites
-// and dotted identifiers — and checks they still sit at the reported
-// location.
+// patternOracle re-checks opengrep and checkov findings. When the SARIF
+// carries the flagged code as a region snippet the oracle anchors on it
+// verbatim; otherwise it works from the anchors the message does carry —
+// quoted fragments, call sites and dotted identifiers — and checks they
+// still sit at the reported location. Message anchors are rule advice,
+// not the flagged code, so they can confirm presence but never prove
+// absence.
 type patternOracle struct{}
 
 func (patternOracle) Name() string { return "pattern" }
@@ -81,33 +83,27 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 		return res, err
 	}
 
-	lines, err := readLines(dir, f.Location.Path)
+	path := findLocation(dir, f.Location.Path)
+	lines, err := readLines(dir, path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s no longer exists", f.Location.Path)
+		res.Evidence = fmt.Sprintf("%s no longer exists", path)
 		return res, nil
 	case err != nil:
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("cannot read %s: %v", f.Location.Path, err)
+		res.Evidence = fmt.Sprintf("cannot read %s: %v", path, err)
 		return res, nil
 	}
 	if f.Location.StartLine < 1 {
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("finding has no line location in %s", f.Location.Path)
+		res.Evidence = fmt.Sprintf("finding has no line location in %s", path)
 		return res, nil
 	}
 	region := regionSlice(lines, f.Location.StartLine, f.Location.EndLine)
 	if region == nil {
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", f.Location.Path, f.Location.StartLine)
-		return res, nil
-	}
-
-	anchors := patternAnchors(f.Message)
-	if len(anchors) == 0 {
-		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("the %s message carries no construct to re-check", f.RuleID)
+		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", path, f.Location.StartLine)
 		return res, nil
 	}
 
@@ -117,6 +113,23 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 	}
 	if end > len(lines) {
 		end = len(lines)
+	}
+
+	// Anchors are stronger when they name the flagged code itself: the
+	// SARIF snippet when the scanner provides one, else whatever code the
+	// message quotes. Only snippet anchors may refute — message prose
+	// matching nothing proves the anchors were wrong, not that the
+	// construct is gone.
+	anchors := patternAnchors(f.Message)
+	fromSnippet := false
+	if snippet := strings.TrimSpace(f.Properties["snippet"]); snippet != "" {
+		anchors = snippetLines(snippet)
+		fromSnippet = true
+	}
+	if len(anchors) == 0 {
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("the %s report carries no construct to re-check", f.RuleID)
+		return res, nil
 	}
 
 	inRegion := 0
@@ -148,31 +161,46 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 	case inRegion == len(anchors):
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("flagged construct still present at %s:%d-%d",
-			f.Location.Path, f.Location.StartLine, end)
+			path, f.Location.StartLine, end)
 		anchor, line := strongestAnchor(anchors, lines, f.Location.StartLine, end)
 		res.Reproducer = &Reproducer{
 			Kind:    "pattern",
-			Command: []string{"grep", "-nE", ereLiteral(anchor), f.Location.Path},
+			Command: []string{"grep", "-nE", ereLiteral(anchor), path},
 			Files: map[string]string{
-				"path":    f.Location.Path,
+				"path":    path,
 				"pattern": ereLiteral(anchor),
 				"line":    strconv.Itoa(line),
 			},
-			Expect: fmt.Sprintf("the flagged construct still appears at %s:%d", f.Location.Path, line),
+			Expect: fmt.Sprintf("the flagged construct still appears at %s:%d", path, line),
 		}
-	case inFile == 0:
+	case inFile == 0 && fromSnippet:
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("no trace of the flagged construct remains in %s", f.Location.Path)
+		res.Evidence = fmt.Sprintf("the flagged code no longer appears in %s", path)
+	case inFile == 0:
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("the anchors come from the rule's message, not the flagged code, and none appear in %s", path)
 	case inRegion == 0:
 		res.Verdict = VerdictInconclusive
 		res.Evidence = fmt.Sprintf("the construct moved from %s:%d (found near line %d)",
-			f.Location.Path, f.Location.StartLine, firstOut)
+			path, f.Location.StartLine, firstOut)
 	default:
 		res.Verdict = VerdictInconclusive
 		res.Evidence = fmt.Sprintf("only %d of %d construct anchors still sit at %s:%d-%d",
-			inRegion, len(anchors), f.Location.Path, f.Location.StartLine, end)
+			inRegion, len(anchors), path, f.Location.StartLine, end)
 	}
 	return res, nil
+}
+
+// snippetLines splits a SARIF region snippet into the trimmed non-empty
+// lines the oracle searches for verbatim.
+func snippetLines(snippet string) []string {
+	var out []string
+	for _, ln := range strings.Split(snippet, "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			out = append(out, ln)
+		}
+	}
+	return out
 }
 
 // strongestAnchor picks the most distinctive anchor — the longest — and
