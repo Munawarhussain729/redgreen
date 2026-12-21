@@ -89,15 +89,16 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		return res, err
 	}
 
-	data, err := readFile(dir, f.Location.Path)
+	path := findLocation(dir, f.Location.Path)
+	data, err := readFile(dir, path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s no longer exists", f.Location.Path)
+		res.Evidence = fmt.Sprintf("%s no longer exists", path)
 		return res, nil
 	case err != nil:
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("cannot read %s: %v", f.Location.Path, err)
+		res.Evidence = fmt.Sprintf("cannot read %s: %v", path, err)
 		return res, nil
 	}
 
@@ -110,7 +111,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 	pinned, found := pinnedVersion(data, filepath.Base(f.Location.Path), meta.pkg)
 	if !found {
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s no longer pins %s", f.Location.Path, meta.pkg)
+		res.Evidence = fmt.Sprintf("%s no longer pins %s", path, meta.pkg)
 		return res, nil
 	}
 
@@ -118,7 +119,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		if _, okP := parseVersion(pinned); !okP {
 			res.Verdict = VerdictInconclusive
 			res.Evidence = fmt.Sprintf("%s pins %s at %q; not a comparable version",
-				f.Location.Path, meta.pkg, pinned)
+				path, meta.pkg, pinned)
 			return res, nil
 		}
 		if _, okF := parseVersion(meta.fixed); !okF {
@@ -129,13 +130,13 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		if cmpVersionStrings(pinned, meta.fixed) >= 0 {
 			res.Verdict = VerdictRefuted
 			res.Evidence = fmt.Sprintf("%s pins %s at %s, at or above fixed %s",
-				f.Location.Path, meta.pkg, pinned, meta.fixed)
+				path, meta.pkg, pinned, meta.fixed)
 			return res, nil
 		}
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s still pins %s at %s, below fixed %s",
-			f.Location.Path, meta.pkg, pinned, meta.fixed)
-		res.Reproducer = depReproducer(f, meta.pkg, pinned, meta.fixed)
+			path, meta.pkg, pinned, meta.fixed)
+		res.Reproducer = depReproducer(path, meta.pkg, pinned, meta.fixed)
 		return res, nil
 	}
 
@@ -143,16 +144,16 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 	case meta.installed == "":
 		res.Verdict = VerdictInconclusive
 		res.Evidence = fmt.Sprintf("%s pins %s at %s but the finding records no version to check",
-			f.Location.Path, meta.pkg, pinned)
+			path, meta.pkg, pinned)
 	case sameVersion(pinned, meta.installed):
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s still pins %s at %s, the flagged version",
-			f.Location.Path, meta.pkg, pinned)
-		res.Reproducer = depReproducer(f, meta.pkg, pinned, "")
+			path, meta.pkg, pinned)
+		res.Reproducer = depReproducer(path, meta.pkg, pinned, "")
 	default:
 		res.Verdict = VerdictInconclusive
 		res.Evidence = fmt.Sprintf("%s now pins %s at %s, not the flagged %s; no fixed version to check against",
-			f.Location.Path, meta.pkg, pinned, meta.installed)
+			path, meta.pkg, pinned, meta.installed)
 	}
 	return res, nil
 }
@@ -161,7 +162,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 // check: the lockfile, the package, and the affected range as lo..hi.
 // hi is the last vulnerable version — the predecessor of the fixed
 // version when that can be computed, else the flagged version itself.
-func depReproducer(f finding.Finding, pkg, pinned, fixed string) *Reproducer {
+func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 	lo := "0"
 	hi := pinned
 	if fixed != "" {
@@ -174,13 +175,13 @@ func depReproducer(f finding.Finding, pkg, pinned, fixed string) *Reproducer {
 	}
 	return &Reproducer{
 		Kind:    "dep-version",
-		Command: []string{"grep", "-nF", pkg, f.Location.Path},
+		Command: []string{"grep", "-nF", pkg, path},
 		Files: map[string]string{
-			"path":    f.Location.Path,
+			"path":    path,
 			"package": pkg,
 			"range":   lo + ".." + hi,
 		},
-		Expect: fmt.Sprintf("%s is still pinned in %s at a version within %s..%s", pkg, f.Location.Path, lo, hi),
+		Expect: fmt.Sprintf("%s is still pinned in %s at a version within %s..%s", pkg, path, lo, hi),
 	}
 }
 

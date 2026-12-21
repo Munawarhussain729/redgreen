@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -136,6 +137,15 @@ func TestSecretProve(t *testing.T) {
 			file:    []string{`token: "dummydummydummy1"`},
 			verdict: VerdictRefuted,
 		},
+		{
+			name: "assigned credential under 20 chars",
+			rule: "generic-api-key",
+			path: "apps/api/vitest.config.ts", line: 1,
+			// the value is shorter than the bare-token floor; only the
+			// assignment shape carries it
+			file:    []string{`apiKey: "x9Kp2mQ8vL4nT7wYz",`},
+			verdict: VerdictConfirmed, repro: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -156,6 +166,33 @@ func TestSecretProve(t *testing.T) {
 				t.Fatalf("reproducer present = %t, want %t", res.Reproducer != nil, tt.repro)
 			}
 		})
+	}
+}
+
+// The reproducer pattern must match the line the verdict was based on —
+// a lock test that cannot see the finding it was generated for proves
+// nothing. A fixed {20,} floor, for example, misses every shorter value.
+func TestSecretReproducerMatchesLine(t *testing.T) {
+	line := `apiKey: "x9Kp2mQ8vL4nT7wYz",`
+	dir := t.TempDir()
+	writeSource(t, dir, "apps/api/vitest.config.ts", line)
+	f := leakFinding("gitleaks", "generic-api-key", "apps/api/vitest.config.ts", 1)
+	res, err := secretOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictConfirmed {
+		t.Fatalf("verdict = %s, want confirmed (evidence: %s)", res.Verdict, res.Evidence)
+	}
+	pattern, ok := res.Reproducer.Files["pattern"]
+	if !ok {
+		t.Fatal("reproducer has no pattern")
+	}
+	if !regexp.MustCompile(pattern).MatchString(line) {
+		t.Fatalf("reproducer pattern %q does not match %q", pattern, line)
+	}
+	if strings.Contains(pattern, "x9Kp2mQ8vL4nT7wYz") {
+		t.Fatalf("secret leaked into pattern: %s", pattern)
 	}
 }
 
