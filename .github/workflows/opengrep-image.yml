@@ -24,12 +24,24 @@ jobs:
 
       - name: Resolve image version
         id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            version="$INPUT_VERSION"
           else
-            echo "version=${GITHUB_REF_NAME#opengrep/v}" >> "$GITHUB_OUTPUT"
+            version="${GITHUB_REF_NAME#opengrep/v}"
           fi
+          if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "bad version: $version" >&2
+            exit 1
+          fi
+          if [ ! -f "docker/opengrep/checksums-$version.txt" ]; then
+            echo "no checksums file for $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@49b3bc8e6bdd4a60e6116a5414239cba5943d3cf # v3.2.0
       - uses: docker/setup-buildx-action@6524bf65af31da8d45b59e8c27de4bd072b392f5 # v3.8.0
