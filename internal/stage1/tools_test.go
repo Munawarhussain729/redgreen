@@ -30,3 +30,23 @@ func TestOpengrepImageIsOurs(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckovWritesIntoOutDir(t *testing.T) {
+	for _, tl := range tools {
+		if tl.name != "checkov" {
+			continue
+		}
+		for i, a := range tl.args {
+			if a == "--output-file-path" && tl.args[i+1] != "/out" {
+				t.Errorf("checkov output path = %q, want the /out directory", tl.args[i+1])
+			}
+		}
+	}
+}
+
+func TestLastLinesDropsProgressRedraws(t *testing.T) {
+	got := lastLines([]byte("a\nb\r1%\r50%\r100%\nFATAL boom\n"), 2)
+	if got != "100%\nFATAL boom" {
+		t.Errorf("lastLines = %q", got)
+	}
+}

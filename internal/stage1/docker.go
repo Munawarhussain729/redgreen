@@ -135,7 +135,23 @@ func (d *cliDocker) Run(ctx context.Context, opts RunOptions) error {
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("docker run %s: %w: %s", opts.Image, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("docker run %s: %w: %s", opts.Image, err, lastLines(out, 5))
 	}
 	return nil
+}
+
+// lastLines keeps the tail of a container's output. Progress bars
+// redraw with carriage returns, so those count as line breaks too.
+func lastLines(out []byte, n int) string {
+	text := strings.ReplaceAll(string(out), "\r", "\n")
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

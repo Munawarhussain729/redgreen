@@ -96,6 +96,19 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		return nil, err
 	}
 
+	if t.name == "trivy" {
+		// The container runs as the invoking user, so the cache mount
+		// has to exist and be writable before docker would create it
+		// as root.
+		db := filepath.Join(r.cache.dir, "trivy-db")
+		if err := os.MkdirAll(db, 0o777); err != nil {
+			return nil, err
+		}
+		if err := os.Chmod(db, 0o777); err != nil {
+			return nil, err
+		}
+	}
+
 	runErr := r.docker.Run(ctx, RunOptions{
 		Image:   t.image,
 		Args:    t.args,
