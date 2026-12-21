@@ -2,6 +2,7 @@ package triage
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func TestRunBatchesAndFillsVerdicts(t *testing.T) {
 		},
 	}
 
-	got, err := Run(context.Background(), fa, sampleFindings(3), Options{
+	res, err := Run(context.Background(), fa, sampleFindings(3), Options{
 		BatchSize: 2,
 		MaxCalls:  10,
 		MaxTurns:  1,
@@ -68,6 +69,10 @@ func TestRunBatchesAndFillsVerdicts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected batch errors: %v", res.Errors)
+	}
+	got := res.Findings
 	if len(fa.requests) != 2 {
 		t.Fatalf("calls: got %d want 2", len(fa.requests))
 	}
@@ -90,13 +95,14 @@ func TestRunStopsOnMaxCalls(t *testing.T) {
 		},
 	}
 
-	got, err := Run(context.Background(), fa, sampleFindings(3), Options{
+	res, err := Run(context.Background(), fa, sampleFindings(3), Options{
 		BatchSize: 1,
 		MaxCalls:  1,
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	got := res.Findings
 	if len(fa.requests) != 1 {
 		t.Fatalf("calls: got %d want 1", len(fa.requests))
 	}
@@ -117,14 +123,14 @@ func TestRunRetriesMalformedJSONOnce(t *testing.T) {
 		},
 	}
 
-	got, err := Run(context.Background(), fa, sampleFindings(1), Options{BatchSize: 1, MaxCalls: 2})
+	res, err := Run(context.Background(), fa, sampleFindings(1), Options{BatchSize: 1, MaxCalls: 2})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if len(fa.requests) != 2 {
 		t.Fatalf("expected retry, got %d calls", len(fa.requests))
 	}
-	if got[0].Triage == nil {
+	if res.Findings[0].Triage == nil {
 		t.Fatal("expected triage after retry")
 	}
 }
@@ -138,18 +144,18 @@ func TestRunMalformedJSONAfterRetryLeavesUntriaged(t *testing.T) {
 		},
 	}
 
-	got, err := Run(context.Background(), fa, sampleFindings(1), Options{BatchSize: 1, MaxCalls: 2})
+	res, err := Run(context.Background(), fa, sampleFindings(1), Options{BatchSize: 1, MaxCalls: 2})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if len(fa.requests) != 2 {
 		t.Fatalf("calls: got %d want 2", len(fa.requests))
 	}
-	if got[0].Triage != nil {
-		t.Fatalf("expected untriaged, got %+v", got[0].Triage)
+	if res.Findings[0].Triage != nil {
+		t.Fatalf("expected untriaged, got %+v", res.Findings[0].Triage)
 	}
-	if got[0].Status != finding.StatusRaw {
-		t.Fatalf("status changed: %s", got[0].Status)
+	if res.Findings[0].Status != finding.StatusRaw {
+		t.Fatalf("status changed: %s", res.Findings[0].Status)
 	}
 }
 
@@ -166,10 +172,11 @@ func TestRunStopsCleanlyOnQuota(t *testing.T) {
 		},
 	}
 
-	got, err := Run(context.Background(), fa, sampleFindings(3), Options{BatchSize: 1, MaxCalls: 10})
+	res, err := Run(context.Background(), fa, sampleFindings(3), Options{BatchSize: 1, MaxCalls: 10})
 	if err != nil {
 		t.Fatalf("Run should return partial results on quota: %v", err)
 	}
+	got := res.Findings
 	if len(fa.requests) != 2 {
 		t.Fatalf("calls: got %d want 2", len(fa.requests))
 	}
@@ -178,6 +185,37 @@ func TestRunStopsCleanlyOnQuota(t *testing.T) {
 	}
 	if got[1].Triage != nil {
 		t.Fatal("second finding should be untriaged after quota stop")
+	}
+}
+
+func TestRunContinuesAfterBatchError(t *testing.T) {
+	fa := &fakeAdapter{
+		name: "fake",
+		errs: []error{
+			errors.New("claude: stopped after 4 turns without an answer"),
+			nil,
+		},
+		responses: []adapter.Response{
+			{},
+			{Text: `{"findings":[{"id":"f-b","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`},
+		},
+	}
+
+	res, err := Run(context.Background(), fa, sampleFindings(2), Options{BatchSize: 1, MaxCalls: 10})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(res.Errors) != 1 {
+		t.Fatalf("errors: %v", res.Errors)
+	}
+	if !strings.Contains(res.Errors[0].Error(), "without an answer") {
+		t.Fatalf("unexpected error: %v", res.Errors[0])
+	}
+	if res.Findings[0].Triage != nil {
+		t.Fatalf("first finding should be untriaged: %+v", res.Findings[0])
+	}
+	if res.Findings[1].Triage == nil {
+		t.Fatal("second finding should be triaged")
 	}
 }
 
@@ -224,6 +262,9 @@ func TestRunRedactsPrompt(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "[REDACTED]") {
 		t.Fatalf("expected redaction marker in prompt: %s", prompt)
+	}
+	if !strings.Contains(prompt, "final message") {
+		t.Fatalf("prompt missing response instruction: %s", prompt)
 	}
 }
 

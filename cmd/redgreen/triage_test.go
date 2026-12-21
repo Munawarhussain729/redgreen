@@ -203,3 +203,35 @@ func TestRunTriageUnavailableAdapterSavesPartial(t *testing.T) {
 		}
 	}
 }
+
+func TestRunTriageBatchErrorContinuesAndSaves(t *testing.T) {
+	dir := t.TempDir()
+	writeFindingsSARIF(t, dir, sampleScanFindings())
+
+	fc := &fakeCli{
+		errs: []error{
+			errors.New("claude: stopped after 4 turns without an answer"),
+			nil,
+		},
+		responses: []adapter.Response{
+			{},
+			{Text: `{"findings":[{"id":"` + mustID(sampleScanFindings()[1]) + `","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`},
+		},
+	}
+	old := newClaudeAdapter
+	newClaudeAdapter = func() adapter.CliAdapter { return fc }
+	t.Cleanup(func() { newClaudeAdapter = old })
+
+	code := runTriage(context.Background(), []string{"--batch-size", "1", "--max-calls", "5", dir})
+	if code != 0 {
+		t.Fatalf("exit code: %d", code)
+	}
+
+	doc := readTriaged(t, dir)
+	if doc.Findings[0].Triage != nil {
+		t.Fatalf("first finding should be untriaged: %+v", doc.Findings[0].Triage)
+	}
+	if doc.Findings[1].Triage == nil {
+		t.Fatal("second finding should be triaged")
+	}
+}
