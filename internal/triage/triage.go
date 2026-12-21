@@ -175,6 +175,14 @@ func parseVerdicts(text string) (map[string]verdict, error) {
 		return nil, fmt.Errorf("empty response")
 	}
 
+	// The CLI's JSON output wraps the model text in a result field.
+	var envelope struct {
+		Result *string `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(text), &envelope); err == nil && envelope.Result != nil {
+		return parseVerdicts(*envelope.Result)
+	}
+
 	// The model may wrap JSON in fences; extract the object if needed.
 	if candidate, ok := extractJSONObject(text); ok {
 		text = candidate
@@ -185,13 +193,6 @@ func parseVerdicts(text string) (map[string]verdict, error) {
 		// Some models return a bare array.
 		var list []verdict
 		if err2 := json.Unmarshal([]byte(text), &list); err2 != nil {
-			// CLI JSON output may wrap the model text in a result field.
-			var envelope struct {
-				Result string `json:"result"`
-			}
-			if err3 := json.Unmarshal([]byte(text), &envelope); err3 == nil && strings.TrimSpace(envelope.Result) != "" {
-				return parseVerdicts(envelope.Result)
-			}
 			return nil, err
 		}
 		resp.Findings = list
