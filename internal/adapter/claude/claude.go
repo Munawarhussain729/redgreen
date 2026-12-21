@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -48,6 +49,13 @@ func (a *Adapter) Available(ctx context.Context) error {
 	return nil
 }
 
+type cliEnvelope struct {
+	IsError  bool   `json:"is_error"`
+	Subtype  string `json:"subtype"`
+	Result   string `json:"result"`
+	NumTurns int    `json:"num_turns"`
+}
+
 func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Response, error) {
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -67,31 +75,100 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 	args = append(args, "--", req.Prompt)
 
 	stdout, stderr, err := a.run.Run(ctx, a.bin, args, req.WorkDir)
-	if err != nil {
-		if isQuota(stdout, stderr, err) {
-			return adapter.Response{}, adapter.ErrQuota
-		}
-		msg := strings.TrimSpace(string(stderr))
-		if msg == "" {
-			msg = strings.TrimSpace(string(stdout))
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return adapter.Response{}, fmt.Errorf("claude: %s", msg)
-	}
-
-	if isQuota(stdout, stderr, nil) {
+	if isQuota(stdout, stderr, err) {
 		return adapter.Response{}, adapter.ErrQuota
 	}
-
+	if err != nil {
+		return adapter.Response{}, runError(stdout, stderr, err)
+	}
+	if msg, ok := envelopeError(stdout); ok {
+		return adapter.Response{}, msg
+	}
 	return adapter.Response{Text: string(stdout)}, nil
+}
+
+func runError(stdout, stderr []byte, err error) error {
+	if msg, ok := envelopeError(stdout); ok {
+		return msg
+	}
+	if s := strings.TrimSpace(string(stderr)); s != "" {
+		return fmt.Errorf("claude: %s", shortMessage(s))
+	}
+	var env cliEnvelope
+	if json.Unmarshal(stdout, &env) == nil {
+		if env.Subtype != "" {
+			return fmt.Errorf("claude: request failed (%s)", env.Subtype)
+		}
+		return fmt.Errorf("claude: request failed")
+	}
+	if s := strings.TrimSpace(string(stdout)); s != "" {
+		return fmt.Errorf("claude: %s", shortMessage(s))
+	}
+	return fmt.Errorf("claude: %v", err)
+}
+
+func envelopeError(stdout []byte) (error, bool) {
+	var env cliEnvelope
+	if err := json.Unmarshal(stdout, &env); err != nil {
+		return nil, false
+	}
+	if !env.IsError && !isErrorSubtype(env.Subtype) {
+		return nil, false
+	}
+	return fmt.Errorf("claude: %s", envelopeMessage(env)), true
+}
+
+func isErrorSubtype(subtype string) bool {
+	s := strings.ToLower(strings.TrimSpace(subtype))
+	if s == "" {
+		return false
+	}
+	return strings.Contains(s, "error")
+}
+
+func envelopeMessage(env cliEnvelope) string {
+	sub := strings.ToLower(env.Subtype)
+	switch {
+	case strings.Contains(sub, "max_turns"):
+		if env.NumTurns > 0 {
+			return fmt.Sprintf("stopped after %d turns without an answer", env.NumTurns)
+		}
+		return "stopped after reaching the turn limit without an answer"
+	case strings.Contains(sub, "rate_limit") || strings.Contains(sub, "quota"):
+		return "quota or rate limit reached"
+	default:
+		if env.Subtype != "" {
+			return "request failed (" + env.Subtype + ")"
+		}
+		if msg := strings.TrimSpace(env.Result); msg != "" {
+			return shortMessage(msg)
+		}
+		return "request failed"
+	}
+}
+
+func shortMessage(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 160 {
+		s = s[:160]
+	}
+	if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
+		return "request failed"
+	}
+	return s
 }
 
 func isQuota(stdout, stderr []byte, err error) bool {
 	combined := strings.ToLower(string(stdout) + "\n" + string(stderr))
 	if err != nil {
 		combined += "\n" + strings.ToLower(err.Error())
+	}
+	var env cliEnvelope
+	if json.Unmarshal(stdout, &env) == nil {
+		combined += "\n" + strings.ToLower(env.Subtype) + "\n" + strings.ToLower(env.Result)
+		if strings.Contains(strings.ToLower(env.Subtype), "rate_limit") {
+			return true
+		}
 	}
 
 	markers := []string{
