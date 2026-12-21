@@ -27,6 +27,28 @@ func resolvePath(dir, rel string) (string, error) {
 	return filepath.Join(dir, p), nil
 }
 
+// findLocation maps a finding location to the project-relative path of
+// the file on disk. checkov leaks its container mount as "src/<path>" —
+// the /src prefix without the leading slash — so when the reported path
+// is missing but the stripped one exists, the stripped path wins. A real
+// src/ directory is untouched because it resolves on the first try.
+func findLocation(dir, rel string) string {
+	if p, err := resolvePath(dir, rel); err == nil {
+		if _, err := os.Stat(p); err == nil {
+			return rel
+		}
+	}
+	if strings.HasPrefix(rel, "src/") {
+		stripped := strings.TrimPrefix(rel, "src/")
+		if p, err := resolvePath(dir, stripped); err == nil {
+			if _, err := os.Stat(p); err == nil {
+				return stripped
+			}
+		}
+	}
+	return rel
+}
+
 // readFile loads the file a finding points at.
 func readFile(dir, rel string) ([]byte, error) {
 	full, err := resolvePath(dir, rel)
