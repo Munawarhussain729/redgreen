@@ -106,9 +106,55 @@ func TestRunNonQuotaError(t *testing.T) {
 	}
 }
 
+func TestRunMaxTurnsEnvelopeError(t *testing.T) {
+	fr := &fakeRunner{
+		stdout: []byte(`{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":4,"duration_api_ms":3867,"stop_reason":"tool_use"}`),
+		err:    errors.New("exit status 1"),
+	}
+	a := &Adapter{bin: "claude", run: fr}
+
+	_, err := a.Run(context.Background(), adapter.Request{Prompt: "hi"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "duration_api_ms") || strings.Contains(err.Error(), "{") {
+		t.Fatalf("raw envelope leaked: %v", err)
+	}
+	if !strings.Contains(err.Error(), "4 turns") {
+		t.Fatalf("missing turn count: %v", err)
+	}
+}
+
+func TestRunErrorEnvelopeWithoutExitError(t *testing.T) {
+	fr := &fakeRunner{
+		stdout: []byte(`{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2}`),
+	}
+	a := &Adapter{bin: "claude", run: fr}
+
+	_, err := a.Run(context.Background(), adapter.Request{Prompt: "hi"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "subtype") || strings.Contains(err.Error(), "{") {
+		t.Fatalf("raw envelope leaked: %v", err)
+	}
+}
+
 func TestName(t *testing.T) {
 	a := New()
 	if a.Name() != "claude" {
 		t.Fatalf("name: %q", a.Name())
+	}
+}
+
+func TestSuccessfulAnswerMentioningQuotaIsNotAQuotaError(t *testing.T) {
+	out := `{"is_error":false,"subtype":"success","result":"{\"findings\":[{\"id\":\"a\",\"rationale\":\"no rate limit and no billing quota on the endpoint\"}]}"}`
+	a := &Adapter{bin: "claude", run: &fakeRunner{stdout: []byte(out)}}
+	resp, err := a.Run(context.Background(), adapter.Request{Prompt: "x"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if resp.Text != out {
+		t.Errorf("Text = %q", resp.Text)
 	}
 }
