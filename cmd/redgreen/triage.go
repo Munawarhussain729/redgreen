@@ -57,7 +57,7 @@ func runTriage(ctx context.Context, args []string) int {
 		return 0
 	}
 
-	triaged, err := triage.Run(ctx, aw, findings, triage.Options{
+	res, err := triage.Run(ctx, aw, findings, triage.Options{
 		BatchSize: *batchSize,
 		MaxCalls:  *maxCalls,
 		WorkDir:   dir,
@@ -67,18 +67,21 @@ func runTriage(ctx context.Context, args []string) int {
 		return 1
 	}
 
-	if err := saveTriaged(dir, triaged); err != nil {
+	if err := saveTriaged(dir, res.Findings); err != nil {
 		fmt.Fprintln(os.Stderr, "triage:", err)
 		return 1
 	}
 
-	counts := countByStatus(triaged)
+	for _, batchErr := range res.Errors {
+		fmt.Fprintf(os.Stderr, "triage: batch %d failed: %v\n", batchErr.Batch, batchErr.Err)
+	}
+	counts := countByStatus(res.Findings)
 	out := filepath.Join(dir, triagedFile)
 	if aw.hit {
 		fmt.Fprintln(os.Stderr, "triage: quota or rate limit reached, saved partial results")
 	}
 	fmt.Printf("%d findings: %d triaged, %d confirmed, %d dismissed, %d untriaged -> %s\n",
-		len(triaged), counts.triaged, counts.confirmed, counts.dismissed, counts.untriaged, out)
+		len(res.Findings), counts.triaged, counts.confirmed, counts.dismissed, counts.untriaged, out)
 	return 0
 }
 

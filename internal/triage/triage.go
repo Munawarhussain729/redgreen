@@ -15,7 +15,7 @@ import (
 const (
 	defaultBatchSize = 5
 	defaultMaxCalls  = 20
-	defaultMaxTurns  = 1
+	defaultMaxTurns  = 6
 	defaultTimeout   = 60 * time.Second
 )
 
@@ -61,14 +61,31 @@ type verdictResponse struct {
 	Findings []verdict `json:"findings"`
 }
 
+// BatchError records a batch that could not be judged.
+type BatchError struct {
+	Batch int
+	Err   error
+}
+
+func (e BatchError) Error() string {
+	return fmt.Sprintf("batch %d: %v", e.Batch, e.Err)
+}
+
+// Result is the outcome of a triage run.
+type Result struct {
+	Findings []finding.Finding
+	Errors   []BatchError
+}
+
 // Run evaluates findings with the given adapter. It returns the findings with
-// triage verdicts filled in where the adapter produced a valid answer. When the
-// adapter reports a quota or rate limit, Run stops and returns the partial
-// results with a nil error.
-func Run(ctx context.Context, a adapter.CliAdapter, findings []finding.Finding, opt Options) ([]finding.Finding, error) {
+// triage verdicts filled in where the adapter produced a valid answer. Failed
+// batches are recorded and left untriaged. Quota errors stop the run and return
+// the partial result with a nil error.
+func Run(ctx context.Context, a adapter.CliAdapter, findings []finding.Finding, opt Options) (Result, error) {
 	opt = opt.withDefaults()
 	out := make([]finding.Finding, len(findings))
 	copy(out, findings)
+	res := Result{Findings: out}
 
 	calls := 0
 	for i := 0; i < len(out); i += opt.BatchSize {
@@ -85,14 +102,15 @@ func Run(ctx context.Context, a adapter.CliAdapter, findings []finding.Finding, 
 		verdicts, err := runBatch(ctx, a, batch, opt)
 		if err != nil {
 			if errors.Is(err, adapter.ErrQuota) {
-				return out, nil
+				return res, nil
 			}
-			return nil, err
+			res.Errors = append(res.Errors, BatchError{Batch: calls, Err: err})
+			continue
 		}
 		applyVerdicts(out[i:end], verdicts)
 	}
 
-	return out, nil
+	return res, nil
 }
 
 func runBatch(ctx context.Context, a adapter.CliAdapter, batch []finding.Finding, opt Options) (map[string]verdict, error) {
@@ -161,7 +179,8 @@ func buildPrompt(batch []finding.Finding, opt Options) string {
 
 	var b strings.Builder
 	b.WriteString("You are reviewing security findings. For each finding, decide whether it is exploitable and reachable.\n")
-	b.WriteString("Return only JSON with this shape:\n")
+	b.WriteString("Read at most the flagged files and nearby code needed to decide. Do not scan the whole project.\n")
+	b.WriteString("Return only JSON with this shape as your final message:\n")
 	b.WriteString(`{"findings":[{"id":"...","exploitable":true|false,"reachable":true|false,"severity":"info|low|medium|high|critical","rationale":"..."}]}` + "\n")
 	b.WriteString("Do not include markdown fences or extra text.\n")
 	b.WriteString("Findings:\n")
