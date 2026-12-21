@@ -104,8 +104,9 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		Mounts:  r.mounts(t, src, outDir),
 	})
 
-	fs, err := collectSARIF(outDir)
-	if len(fs) == 0 {
+	fs, parsed, err := collectSARIF(outDir)
+	// A report that parsed cleanly with no results is a successful scan.
+	if len(fs) == 0 && parsed == 0 {
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -137,12 +138,14 @@ func (r *Runner) mounts(t toolSpec, src, outDir string) []Mount {
 	return m
 }
 
-// collectSARIF parses every *.sarif file a tool dropped in its out dir.
-func collectSARIF(dir string) ([]finding.Finding, error) {
+// collectSARIF parses every *.sarif file a tool dropped in its out dir
+// and reports how many of them parsed.
+func collectSARIF(dir string) ([]finding.Finding, int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	parsed := 0
 	var out []finding.Finding
 	var firstErr error
 	for _, e := range entries {
@@ -163,12 +166,13 @@ func collectSARIF(dir string) ([]finding.Finding, error) {
 			}
 			continue
 		}
+		parsed++
 		out = append(out, fs...)
 	}
-	if out == nil && firstErr != nil {
-		return nil, firstErr
+	if out == nil && parsed == 0 && firstErr != nil {
+		return nil, 0, firstErr
 	}
-	return out, nil
+	return out, parsed, nil
 }
 
 func gitHead(dir string) string {
