@@ -65,15 +65,13 @@ var (
 	// secretTokenPattern is the bare long-token fallback for rules with
 	// no fixed shape.
 	secretTokenPattern = regexp.MustCompile(`[0-9A-Za-z+/=_-]{20,}`)
-	// secretAnyToken is the reproducer pattern for unknown rules: the
-	// test fails while the line still holds a long token.
-	secretAnyToken = `[0-9A-Za-z+/=_-]{20,}`
 )
 
 type secretCandidate struct {
-	value string
-	line  int // 1-based
-	floor float64
+	value    string
+	line     int // 1-based
+	floor    float64
+	assigned bool // found via a key = value assignment, not a bare token
 }
 
 func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Result, error) {
@@ -82,26 +80,27 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 		return res, err
 	}
 
-	lines, err := readLines(dir, f.Location.Path)
+	path := findLocation(dir, f.Location.Path)
+	lines, err := readLines(dir, path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s no longer exists", f.Location.Path)
+		res.Evidence = fmt.Sprintf("%s no longer exists", path)
 		return res, nil
 	case err != nil:
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("cannot read %s: %v", f.Location.Path, err)
+		res.Evidence = fmt.Sprintf("cannot read %s: %v", path, err)
 		return res, nil
 	}
 	if f.Location.StartLine < 1 {
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("finding has no line location in %s", f.Location.Path)
+		res.Evidence = fmt.Sprintf("finding has no line location in %s", path)
 		return res, nil
 	}
 	region := regionSlice(lines, f.Location.StartLine, f.Location.EndLine)
 	if region == nil {
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", f.Location.Path, f.Location.StartLine)
+		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", path, f.Location.StartLine)
 		return res, nil
 	}
 
@@ -120,18 +119,18 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 			if hasLiveCandidate(genericSecretCandidates(region, f.Location.StartLine)) {
 				res.Verdict = VerdictInconclusive
 				res.Evidence = fmt.Sprintf("no %s-shaped value at %s:%d, but a credential-looking value remains",
-					f.RuleID, f.Location.Path, f.Location.StartLine)
+					f.RuleID, path, f.Location.StartLine)
 				return res, nil
 			}
 			res.Verdict = VerdictRefuted
-			res.Evidence = fmt.Sprintf("no %s-shaped value remains at %s:%d", f.RuleID, f.Location.Path, f.Location.StartLine)
+			res.Evidence = fmt.Sprintf("no %s-shaped value remains at %s:%d", f.RuleID, path, f.Location.StartLine)
 			return res, nil
 		}
 	} else {
 		cands = genericSecretCandidates(region, f.Location.StartLine)
 		if len(cands) == 0 {
 			res.Verdict = VerdictInconclusive
-			res.Evidence = fmt.Sprintf("cannot re-derive the reported value at %s:%d", f.Location.Path, f.Location.StartLine)
+			res.Evidence = fmt.Sprintf("cannot re-derive the reported value at %s:%d", path, f.Location.StartLine)
 			return res, nil
 		}
 	}
@@ -154,35 +153,77 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 
 	switch {
 	case best != nil:
+		pattern := reproducerPattern(*best, ruleRe)
+		if !regexp.MustCompile(pattern).MatchString(lines[best.line-1]) {
+			// a reproducer that cannot see the finding it was built for
+			// proves nothing; do not confirm what the test cannot show
+			res.Verdict = VerdictInconclusive
+			res.Evidence = fmt.Sprintf("no reproducer pattern matches the value at %s:%d", path, best.line)
+			return res, nil
+		}
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s-shaped value still present at %s:%d (%d chars, entropy %.1f)",
-			f.RuleID, f.Location.Path, best.line, len(best.value), shannon(best.value))
-		pattern := secretAnyToken
-		if ruleRe != nil {
-			pattern = ruleRe.String()
-		}
+			f.RuleID, path, best.line, len(best.value), shannon(best.value))
 		res.Reproducer = &Reproducer{
 			Kind:    "secret-regex",
-			Command: []string{"grep", "-nE", pattern, f.Location.Path},
+			Command: []string{"grep", "-nE", pattern, path},
 			Files: map[string]string{
-				"path":    f.Location.Path,
+				"path":    path,
 				"pattern": pattern,
 				"line":    strconv.Itoa(best.line),
 			},
-			Expect: fmt.Sprintf("a %s-shaped value is still present at %s:%d", f.RuleID, f.Location.Path, best.line),
+			Expect: fmt.Sprintf("a %s-shaped value is still present at %s:%d", f.RuleID, path, best.line),
 		}
 	case sawPlaceholder:
 		res.Verdict = VerdictRefuted
-		res.Evidence = fmt.Sprintf("only placeholder or example values remain at %s:%d", f.Location.Path, f.Location.StartLine)
+		res.Evidence = fmt.Sprintf("only placeholder or example values remain at %s:%d", path, f.Location.StartLine)
 	case ruleRe != nil && sawWeak:
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("value at %s:%d matches the %s shape but not its entropy floor",
-			f.Location.Path, f.Location.StartLine, f.RuleID)
+			path, f.Location.StartLine, f.RuleID)
 	default:
 		res.Verdict = VerdictInconclusive
-		res.Evidence = fmt.Sprintf("no value at %s:%d is strong enough to confirm", f.Location.Path, f.Location.StartLine)
+		res.Evidence = fmt.Sprintf("no value at %s:%d is strong enough to confirm", path, f.Location.StartLine)
 	}
 	return res, nil
+}
+
+// reproducerPattern builds the regex the lock test greps the flagged
+// line with. It must match the value the oracle actually confirmed, so
+// for rules with no fixed shape the class and the length window come
+// from the value itself — never a fixed floor, and never the value in
+// the clear.
+func reproducerPattern(c secretCandidate, ruleRe *regexp.Regexp) string {
+	if ruleRe != nil {
+		return ruleRe.String()
+	}
+	lo, hi := len(c.value)-4, len(c.value)+4
+	if lo < 8 {
+		lo = 8
+	}
+	class := `[0-9A-Za-z+/=_-]`
+	if !tokenCharset(c.value) {
+		// dots and parens split runs deliberately: code that replaces the
+		// value (os.environ.get(...) and friends) must not re-match
+		class = `[^\s"'.(]`
+	}
+	n := fmt.Sprintf("{%d,%d}", lo, hi)
+	if c.assigned {
+		// anchor on the assignment so the key name alone cannot re-match
+		return `[=:][[:space:]]*["']?` + class + n
+	}
+	return class + n
+}
+
+// tokenCharset reports whether every byte of v fits the base64-ish class
+// the token fallback scans for.
+func tokenCharset(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if !strings.ContainsRune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/=_-", rune(v[i])) {
+			return false
+		}
+	}
+	return true
 }
 
 // genericSecretCandidates finds credential-looking values on the region
@@ -194,7 +235,7 @@ func genericSecretCandidates(region []string, startLine int) []secretCandidate {
 		for _, m := range secretAssignPattern.FindAllStringSubmatch(ln, -1) {
 			v := strings.Trim(m[2], `"'`)
 			if len(v) >= 8 {
-				out = append(out, secretCandidate{value: v, line: startLine + i, floor: secretAssignEntropy})
+				out = append(out, secretCandidate{value: v, line: startLine + i, floor: secretAssignEntropy, assigned: true})
 			}
 		}
 		for _, m := range secretTokenPattern.FindAllString(ln, -1) {
