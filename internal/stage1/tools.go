@@ -75,8 +75,9 @@ var tools = []toolSpec{
 	{
 		name: "opengrep",
 		// opengrep ships release binaries only; no official image
-		// exists. This is the community build on Docker Hub.
-		image: "digitalist/opengrep:1.33.1-2",
+		// exists. Built from docker/opengrep — checksum-pinned,
+		// scratch runtime, amd64 and arm64.
+		image: "ghcr.io/munawarhussain729/redgreen-opengrep:1.33.1",
 		// --config auto downloads the ruleset at run time; swap in a
 		// mounted rules file later if this must run offline
 		network: true,
