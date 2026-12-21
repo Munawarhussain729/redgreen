@@ -62,8 +62,8 @@ or commit `.redgreen/tests/` if you want the regression tests in your repo.
 
 ## Known limits
 
-- opengrep runs from a community Docker image that has no arm64 build, so on Apple Silicon
-  it is skipped. There is no official image yet.
+- opengrep runs from an image we build ourselves (see docker/opengrep/); it needs
+  network access to download its ruleset on each scan.
 - Oracles cover secrets, dependency versions and simple patterns. Other findings stay
   inconclusive.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
