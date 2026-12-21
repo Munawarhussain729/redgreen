@@ -231,3 +231,121 @@ func TestRunnerCleanScanIsNotSkipped(t *testing.T) {
 		t.Errorf("Skipped = %v, want none", res.Skipped)
 	}
 }
+
+func mountFor(runs []RunOptions, image, target string) (Mount, bool) {
+	for _, run := range runs {
+		if run.Image != image {
+			continue
+		}
+		for _, m := range run.Mounts {
+			if m.Target == target {
+				return m, true
+			}
+		}
+	}
+	return Mount{}, false
+}
+
+func TestRunnerTrivyUsesSharedCacheDir(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv("REDGREEN_CACHE_DIR", cacheHome)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "xdg"))
+
+	fake := &fakeDocker{
+		digests: map[string]string{"img/trivy:v1": "sha256:t"},
+		reports: map[string]string{"img/trivy:v1": cleanReport},
+	}
+	r, projectDir := newTestRunner(t, fake, []toolSpec{{name: "trivy", image: "img/trivy:v1"}})
+
+	if _, err := r.Run(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	m, ok := mountFor(fake.runs, "img/trivy:v1", "/cache")
+	if !ok {
+		t.Fatal("trivy run missing /cache mount")
+	}
+	want := filepath.Join(cacheHome, "trivy-db")
+	if m.Source != want {
+		t.Fatalf("cache source = %q, want %q", m.Source, want)
+	}
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("shared cache dir not created: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projectDir, ".redgreen", "cache", "trivy-db")); !os.IsNotExist(err) {
+		t.Fatalf("project trivy cache should not exist, stat err=%v", err)
+	}
+}
+
+func TestRunnerTrivyCacheDefaultsToUserCacheDir(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv("HOME", cacheHome)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("REDGREEN_CACHE_DIR", "")
+
+	fake := &fakeDocker{
+		digests: map[string]string{"img/trivy:v1": "sha256:t"},
+		reports: map[string]string{"img/trivy:v1": cleanReport},
+	}
+	r, _ := newTestRunner(t, fake, []toolSpec{{name: "trivy", image: "img/trivy:v1"}})
+
+	if _, err := r.Run(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	m, ok := mountFor(fake.runs, "img/trivy:v1", "/cache")
+	if !ok {
+		t.Fatal("trivy run missing /cache mount")
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(base, "redgreen", "trivy-db")
+	if m.Source != want {
+		t.Fatalf("cache source = %q, want %q", m.Source, want)
+	}
+}
+
+func TestRunnerTrivyCacheFallsBackToProjectDir(t *testing.T) {
+	t.Setenv("REDGREEN_CACHE_DIR", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "")
+
+	fake := &fakeDocker{
+		digests: map[string]string{"img/trivy:v1": "sha256:t"},
+		reports: map[string]string{"img/trivy:v1": cleanReport},
+	}
+	r, projectDir := newTestRunner(t, fake, []toolSpec{{name: "trivy", image: "img/trivy:v1"}})
+
+	if _, err := r.Run(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	m, ok := mountFor(fake.runs, "img/trivy:v1", "/cache")
+	if !ok {
+		t.Fatal("trivy run missing /cache mount")
+	}
+	want := filepath.Join(projectDir, ".redgreen", "cache", "trivy-db")
+	if m.Source != want {
+		t.Fatalf("cache source = %q, want %q", m.Source, want)
+	}
+}
+
+func TestRunnerNonTrivyHasNoCacheMount(t *testing.T) {
+	t.Setenv("REDGREEN_CACHE_DIR", t.TempDir())
+
+	fake := &fakeDocker{
+		digests: map[string]string{"img/a:v1": "sha256:a"},
+		reports: map[string]string{"img/a:v1": toolAReport},
+	}
+	r, _ := newTestRunner(t, fake, []toolSpec{{name: "toola", image: "img/a:v1"}})
+
+	if _, err := r.Run(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if _, ok := mountFor(fake.runs, "img/a:v1", "/cache"); ok {
+		t.Fatal("non-trivy tool should not get /cache mount")
+	}
+}
