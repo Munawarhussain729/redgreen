@@ -163,6 +163,15 @@ func (r *Runner) Verify(ctx context.Context, dir string) (*Report, error) {
 	}
 	report := &Report{}
 	for i := range states {
+		// status.json comes from the project, so its command is never
+		// trusted: only a script under testsDir is run, with sh.
+		if err := checkTestPath(states[i].Path); err != nil {
+			return nil, err
+		}
+		if filepath.Ext(states[i].Path) != ".sh" {
+			return nil, fmt.Errorf("test path %q is not a .sh script", states[i].Path)
+		}
+		states[i].RunCmd = []string{"sh", states[i].Path}
 		code, _, err := r.exec(ctx, dir, states[i].RunCmd)
 		if err != nil {
 			return nil, fmt.Errorf("run test %s: %w", states[i].Path, err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
+	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
 // skipInfo is one scanner that produced no findings, with the reason.
@@ -51,6 +52,9 @@ func runScan(ctx context.Context, args []string) int {
 
 // scanDir runs the scanners and writes dir/.redgreen/findings.sarif.
 func scanDir(ctx context.Context, dir string) (*scanSummary, error) {
+	if err := statedir.Check(dir); err != nil {
+		return nil, err
+	}
 	res, err := stage1.NewRunner(
 		stage1.NewDocker(),
 		stage1.NewCache(dir),

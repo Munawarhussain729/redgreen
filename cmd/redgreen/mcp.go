@@ -15,11 +15,12 @@ func runMCP(ctx context.Context, args []string) int {
 	fs.SetOutput(os.Stderr)
 	root := fs.String("root", "", "only allow tools on directories under this root (default: working directory)")
 	allowTriage := fs.Bool("allow-triage", false, "also serve redgreen_triage, which sends redacted findings to an AI CLI")
+	allowVerify := fs.Bool("allow-verify", false, "also serve redgreen_verify, which runs the shell scripts in the project's .redgreen/tests/")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage]")
+		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-verify]")
 		return 2
 	}
 	base := *root
@@ -37,7 +38,7 @@ func runMCP(ctx context.Context, args []string) int {
 		fmt.Fprintln(os.Stderr, "mcp:", err)
 		return 1
 	}
-	tools := mcpTools(*allowTriage)
+	tools := mcpTools(*allowTriage, *allowVerify)
 	for _, t := range tools {
 		srv.Register(t)
 	}
@@ -51,7 +52,7 @@ func runMCP(ctx context.Context, args []string) int {
 	return 0
 }
 
-func mcpTools(allowTriage bool) []mcp.Tool {
+func mcpTools(allowTriage, allowVerify bool) []mcp.Tool {
 	tools := []mcp.Tool{
 		{
 			Name:        "redgreen_scan",
@@ -69,15 +70,17 @@ func mcpTools(allowTriage bool) []mcp.Tool {
 			Run:         toolLock,
 		},
 		{
-			Name:        "redgreen_verify",
-			Description: "re-run the saved regression tests: green means fixed, red means still there",
-			Run:         toolVerify,
-		},
-		{
 			Name:        "redgreen_report",
 			Description: "write .redgreen/report.md and .redgreen/report.sarif",
 			Run:         toolReport,
 		},
+	}
+	if allowVerify {
+		tools = append(tools, mcp.Tool{
+			Name:        "redgreen_verify",
+			Description: "run the shell scripts in the project's .redgreen/tests/: green means fixed, red means still there",
+			Run:         toolVerify,
+		})
 	}
 	if allowTriage {
 		tools = append(tools, mcp.Tool{

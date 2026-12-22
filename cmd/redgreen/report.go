@@ -14,6 +14,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/report"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
+	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
 const (
@@ -54,6 +55,9 @@ func runReport(_ context.Context, args []string) int {
 // reportDir merges triage and proof state into
 // dir/.redgreen/report.md and dir/.redgreen/report.sarif.
 func reportDir(dir string) (*reportSummary, error) {
+	if err := statedir.Check(dir); err != nil {
+		return nil, err
+	}
 	findings, err := loadReportFindings(dir)
 	if err != nil {
 		return nil, err

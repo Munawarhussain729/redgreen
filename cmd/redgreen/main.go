@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-const usage = "usage: redgreen scan <dir> | triage <dir> | prove <dir> | lock [--verify] <dir> | report <dir> | mcp [--root dir] [--allow-triage] | version"
+const usage = "usage: redgreen scan <dir> | triage <dir> | prove <dir> | lock [--verify] <dir> | report <dir> | mcp [--root dir] [--allow-triage] [--allow-verify] | version"
 
 func main() {
 	if len(os.Args) < 2 {

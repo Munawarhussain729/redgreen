@@ -14,6 +14,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
+	"github.com/Munawarhussain729/redgreen/internal/statedir"
 	"github.com/Munawarhussain729/redgreen/internal/triage"
 )
 
@@ -82,6 +83,9 @@ func runTriage(ctx context.Context, args []string) int {
 // triageDir judges dir's findings with the AI adapter and writes
 // dir/.redgreen/triaged.json.
 func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triageSummary, error) {
+	if err := statedir.Check(dir); err != nil {
+		return nil, err
+	}
 	findings, err := loadFindings(dir)
 	if err != nil {
 		return nil, err

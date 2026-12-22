@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/Munawarhussain729/redgreen/internal/proof"
+	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
 // proveSummary is the result of one prove run; it doubles as the MCP
@@ -40,6 +41,9 @@ func runProve(ctx context.Context, args []string) int {
 
 // proveDir runs the oracles; the runner writes dir/.redgreen/proofs.json.
 func proveDir(ctx context.Context, dir string) (*proveSummary, error) {
+	if err := statedir.Check(dir); err != nil {
+		return nil, err
+	}
 	rep, err := proof.NewRunner(proof.Oracles()).Run(ctx, dir)
 	if err != nil {
 		return nil, err

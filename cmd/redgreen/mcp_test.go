@@ -14,13 +14,13 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 )
 
-func newToolServer(t *testing.T, root string, allowTriage bool) *mcp.Server {
+func newToolServer(t *testing.T, root string, allowTriage, allowVerify bool) *mcp.Server {
 	t.Helper()
 	s, err := mcp.NewServer("redgreen", "test", root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range mcpTools(allowTriage) {
+	for _, tool := range mcpTools(allowTriage, allowVerify) {
 		s.Register(tool)
 	}
 	return s
@@ -81,20 +81,20 @@ func toolList(t *testing.T, s *mcp.Server) []string {
 }
 
 func TestToolsListHidesTriageByDefault(t *testing.T) {
-	s := newToolServer(t, t.TempDir(), false)
+	s := newToolServer(t, t.TempDir(), false, false)
 	names := toolList(t, s)
-	if len(names) != 5 {
+	if len(names) != 4 {
 		t.Fatalf("tools: %v", names)
 	}
 	for _, n := range names {
-		if n == "redgreen_triage" {
-			t.Fatalf("triage must be opt-in: %v", names)
+		if n == "redgreen_triage" || n == "redgreen_verify" {
+			t.Fatalf("triage and verify must be opt-in: %v", names)
 		}
 	}
 }
 
 func TestToolsListTriageOptIn(t *testing.T) {
-	s := newToolServer(t, t.TempDir(), true)
+	s := newToolServer(t, t.TempDir(), true, true)
 	names := toolList(t, s)
 	if len(names) != 6 {
 		t.Fatalf("tools: %v", names)
@@ -111,7 +111,7 @@ func TestToolsBadInput(t *testing.T) {
 		"redgreen_scan", "redgreen_prove", "redgreen_lock",
 		"redgreen_verify", "redgreen_report", "redgreen_triage",
 	} {
-		s := newToolServer(t, root, true)
+		s := newToolServer(t, root, true, true)
 
 		resp := callTool(t, s, name, `{}`)
 		e, ok := resp["error"].(map[string]any)
@@ -148,7 +148,7 @@ func TestLockAndVerifyThroughServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := newToolServer(t, root, false)
+	s := newToolServer(t, root, false, true)
 
 	resp := callTool(t, s, "redgreen_lock", `{"dir":"`+dir+`"}`)
 	res := resp["result"].(map[string]any)
@@ -194,7 +194,7 @@ func TestReportThroughServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := newToolServer(t, root, false)
+	s := newToolServer(t, root, false, false)
 	resp := callTool(t, s, "redgreen_report", `{"dir":"`+dir+`"}`)
 	res := resp["result"].(map[string]any)
 	if res["isError"] == true {
@@ -229,7 +229,7 @@ func TestProveThroughServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := newToolServer(t, root, false)
+	s := newToolServer(t, root, false, false)
 	resp := callTool(t, s, "redgreen_prove", `{"dir":"`+dir+`"}`)
 	res := resp["result"].(map[string]any)
 	if res["isError"] == true {
