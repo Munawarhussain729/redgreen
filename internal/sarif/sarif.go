@@ -6,6 +6,7 @@ package sarif
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -39,6 +40,11 @@ type rule struct {
 	ID                   string                `json:"id"`
 	ShortDescription     *text                 `json:"shortDescription,omitempty"`
 	DefaultConfiguration *defaultConfiguration `json:"defaultConfiguration,omitempty"`
+	Help                 *help                 `json:"help,omitempty"`
+}
+
+type help struct {
+	Markdown string `json:"markdown,omitempty"`
 }
 
 type defaultConfiguration struct {
@@ -119,6 +125,12 @@ func toFinding(toolName string, res result, meta map[string]rule) finding.Findin
 			f.Properties[k] = s
 		}
 	}
+	if fixed := fixedVersions(meta[res.RuleID], f.Message); fixed != "" {
+		if f.Properties == nil {
+			f.Properties = map[string]string{}
+		}
+		f.Properties["fixedVersions"] = fixed
+	}
 	if len(res.Locations) > 0 {
 		pl := res.Locations[0].PhysicalLocation
 		f.Location.Path = pl.ArtifactLocation.URI
@@ -136,6 +148,30 @@ func toFinding(toolName string, res result, meta map[string]rule) finding.Findin
 		}
 	}
 	return f
+}
+
+var osvPackageRe = regexp.MustCompile(`^Package '(.+)@[^@']+' is vulnerable`)
+
+// fixedVersions reads the flagged package's fixed versions from the table
+// osv-scanner puts in a rule's help; its result message does not carry them.
+func fixedVersions(r rule, message string) string {
+	m := osvPackageRe.FindStringSubmatch(message)
+	if m == nil || r.Help == nil {
+		return ""
+	}
+	_, table, ok := strings.Cut(r.Help.Markdown, "### Fixed Versions")
+	if !ok {
+		return ""
+	}
+	var out []string
+	for _, line := range strings.Split(table, "\n") {
+		// | vulnerability | package | fixed version |
+		cells := strings.Split(line, "|")
+		if len(cells) == 5 && strings.TrimSpace(cells[2]) == m[1] {
+			out = append(out, strings.TrimSpace(cells[3]))
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // consumedProps are properties read into structured fields; copying them

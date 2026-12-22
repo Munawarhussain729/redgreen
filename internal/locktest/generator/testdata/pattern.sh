@@ -4,7 +4,7 @@
 set -eu
 file='internal/db/query.go'
 pattern='fmt\.Sprintf'
-if awk -v n=42 -v re="$pattern" 'NR==n && $0 ~ re {found=1} END {exit found ? 0 : 1}' "$file"; then
+if re="$pattern" awk -v n=42 'NR==n && $0 ~ ENVIRON["re"] {found=1} END {exit found ? 0 : 1}' "$file"; then
   echo 'construct still present: fmt\.Sprintf' >&2
   exit 1
 fi
