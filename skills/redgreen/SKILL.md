@@ -41,4 +41,5 @@ Run in order, passing the project directory as `<dir>`:
 - Ask the user before running `redgreen lock --verify` on code they did not write: it executes shell scripts from the project's `.redgreen/tests/`.
 - Never edit or delete a generated test just to make it pass/green. Fix the code instead.
 - A green test means only that specific check passes. Rescan after fixing.
+- Secret/pattern tests count matching lines in the whole file (not a fixed line): moving lines won't green them, but removing any identical line can, so rescan to confirm. Regenerate old-version tests with `scan`, `prove`, `lock`.
 - Read generated tests before running them in CI or on untrusted code. `redgreen` refuses to run if `.redgreen` or anything inside it is a symlink.

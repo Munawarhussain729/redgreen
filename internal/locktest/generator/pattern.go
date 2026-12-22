@@ -14,7 +14,7 @@ type pattern struct{}
 
 func (pattern) Supports(r proof.Reproducer) bool { return r.Kind == "pattern" }
 
-func (g pattern) Generate(_ context.Context, _ string, f finding.Finding, res proof.Result) (locktest.Test, error) {
+func (g pattern) Generate(_ context.Context, dir string, f finding.Finding, res proof.Result) (locktest.Test, error) {
 	r := parseRecipe(*res.Reproducer)
 	if r.path == "" {
 		r.path = f.Location.Path
@@ -28,11 +28,8 @@ func (g pattern) Generate(_ context.Context, _ string, f finding.Finding, res pr
 	if r.pattern == "" {
 		return locktest.Test{}, fmt.Errorf("finding %s: pattern has no construct", f.ID)
 	}
-	if r.line == 0 {
-		r.line = f.Location.StartLine
-	}
 	expected := fmt.Sprintf("construct still present: %s", strings.TrimSpace(r.pattern))
-	content := presentScript(f.ID, "pattern", r.path, r.pattern, r.line, res.Reproducer.Command, expected)
+	content := presentScript(f.ID, "pattern", r.path, r.pattern, allowedMatches(dir, r.path, r.pattern, r.rank), res.Reproducer.Command, expected)
 	t := locktest.Test{
 		Path:    testName(f, "pattern"),
 		Content: []byte(content),
