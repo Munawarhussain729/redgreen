@@ -6,8 +6,11 @@ package stage1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +57,8 @@ func (r *Runner) Run(ctx context.Context, dir string) (*Result, error) {
 	if _, err := os.Stat(src); err != nil {
 		return nil, fmt.Errorf("scan dir: %w", err)
 	}
-	commit := r.commitHash(src)
+	// the key covers uncommitted and ignored files too
+	commit := r.commitHash(src) + "\x00" + treeState(src)
 
 	res := &Result{}
 	for _, t := range r.tools {
@@ -214,4 +218,27 @@ func gitHead(dir string) string {
 		return "nogit"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// treeState fingerprints the files the scanners can see by path, size and
+// modification time. redgreen's own output is left out.
+func treeState(dir string) string {
+	h := sha256.New()
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			fmt.Fprintf(h, "%s: %v\n", path, err)
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == ".redgreen" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			fmt.Fprintf(h, "%s %d %d\n", path, info.Size(), info.ModTime().UnixNano())
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
 }

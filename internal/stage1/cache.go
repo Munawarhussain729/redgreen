@@ -14,7 +14,7 @@ import (
 )
 
 // Cache stores each scanner's normalized findings under
-// <project>/.redgreen/cache, keyed by commit + tool name/version +
+// <project>/.redgreen/cache, keyed by commit and file state + tool name/version +
 // image digest. Any change to the code under scan or to the scanner
 // itself produces a different key, so entries never go stale.
 type Cache struct {
