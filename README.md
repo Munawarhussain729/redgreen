@@ -99,7 +99,7 @@ will vary with project size and network speed.
 | Memory, scanners | each runs in its own container, capped at 2 GB RAM, 2 CPUs and 256 processes |
 | First `scan` | 80-90 s, including the one-time trivy vulnerability database download |
 | Next project, first `scan` | about 35 s, the database is already there |
-| Repeat `scan`, same commit | 0.2 s, served from the per-commit cache |
+| Repeat `scan`, no files changed | 0.2 s, served from the cache |
 | `prove`, `lock`, `lock --verify`, `report` | under 0.1 s each, no network and no AI calls |
 | Docker images | 1.9 GB in total: gitleaks 57 MB, trivy 199 MB, opengrep 326 MB, osv-scanner 458 MB, checkov 897 MB |
 | Results on disk | tens of KB per project: findings, proofs and tests were 12 KB, 16 KB and 32 KB |
@@ -118,9 +118,17 @@ will vary with project size and network speed.
 - `.redgreen/` holds scan results and generated tests for the project. Add it to your
   `.gitignore` unless you want to commit the tests.
 
+## Claude Code skill
+
+A skill that teaches an agent the redgreen workflow ships in `skills/redgreen/`. To install it:
+
+```
+cp -r skills/redgreen ~/.claude/skills/
+```
+
 ## Roadmap
 
-More oracles and test generators, and an optional Claude Code skill.
+More oracles and test generators.
 
 ## License
 
