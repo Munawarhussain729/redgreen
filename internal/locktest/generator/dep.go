@@ -3,6 +3,7 @@ package generator
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -43,7 +44,16 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	fmt.Fprintf(&b, "pkg=%s\n", shellQuote(r.pkg))
 	fmt.Fprintf(&b, "lo=%s\n", shellQuote(m[1]))
 	fmt.Fprintf(&b, "hi=%s\n", shellQuote(m[2]))
-	b.WriteString(versionScript)
+	if filepath.Base(r.path) == "package-lock.json" {
+		fixed := res.Reproducer.Files["fixed"]
+		if fixed != "" && !plainVersion.MatchString(fixed) {
+			fixed = ""
+		}
+		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
+		b.WriteString(lockfileScript)
+	} else {
+		b.WriteString(versionScript)
+	}
 	content := b.String()
 
 	t := locktest.Test{
@@ -53,6 +63,44 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	t.RunCmd = runCmd(t)
 	return t, nil
 }
+
+var plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
+
+// lockfileScript reads the version of every copy of the package in a
+// package-lock.json and exits non-zero while any copy is at least lo and
+// below fixed (or, with no known fix, no higher than hi).
+const lockfileScript = `if [ ! -f "$file" ]; then
+  echo fixed
+  exit 0
+fi
+awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" '
+function cmp(a, b,   ai, bi, n, m, i, x, y) {
+  n = split(a, ai, "."); m = split(b, bi, ".");
+  if (m > n) n = m;
+  for (i = 1; i <= n; i++) {
+    x = ai[i] + 0; y = bi[i] + 0;
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  return 0;
+}
+/^[ \t]*"[^"]*": *[{]/ {
+  split($0, q, "\""); key = q[2]; want = "node_modules/" pkg
+  tail = substr(key, length(key) - length(want))
+  hit = (key == want || tail == "/" want || key == pkg)
+  next
+}
+hit && /^[ \t]*"version":/ {
+  split($0, q, "\""); v = q[4]; hit = 0
+  if (cmp(v, lo) >= 0 && (fixed != "" ? cmp(v, fixed) < 0 : cmp(v, hi) <= 0)) {
+    printf "version %s of %s is still vulnerable\n", v, pkg > "/dev/stderr"
+    bad = 1
+  }
+}
+END { exit bad }
+' "$file"
+echo fixed
+`
 
 // versionScript finds the version on the package's lockfile line or in the
 // few lines after it (package-lock.json keeps it on the next line), then

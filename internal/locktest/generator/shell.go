@@ -125,7 +125,7 @@ func presentScript(id, kind, path, pattern string, line int, cmd []string, found
 	fmt.Fprintf(&b, "file=%s\n", shellQuote(path))
 	fmt.Fprintf(&b, "pattern=%s\n", shellQuote(pattern))
 	if line > 0 {
-		fmt.Fprintf(&b, "if awk -v n=%d -v re=\"$pattern\" 'NR==n && $0 ~ re {found=1} END {exit found ? 0 : 1}' \"$file\"; then\n", line)
+		fmt.Fprintf(&b, "if re=\"$pattern\" awk -v n=%d 'NR==n && $0 ~ ENVIRON[\"re\"] {found=1} END {exit found ? 0 : 1}' \"$file\"; then\n", line)
 	} else {
 		b.WriteString("if grep -Eq -- \"$pattern\" \"$file\"; then\n")
 	}

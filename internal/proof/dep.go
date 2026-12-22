@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,6 +48,7 @@ var (
 	depPackageRe   = regexp.MustCompile(`(?m)^\s*Package:\s*(\S+)`)
 	depInstalledRe = regexp.MustCompile(`(?m)^\s*Installed Version:\s*(\S+)`)
 	depFixedRe     = regexp.MustCompile(`(?m)^\s*Fixed Version:\s*(\S+)`)
+	depOSVRe       = regexp.MustCompile(`^Package '(.+)@([^@']+)' is vulnerable`)
 	depVersionish  = regexp.MustCompile(`^v?[0-9]+[0-9A-Za-z.\-+]*$`)
 )
 
@@ -59,6 +61,9 @@ type depMessage struct {
 
 func parseDepMessage(msg string) depMessage {
 	var m depMessage
+	if s := depOSVRe.FindStringSubmatch(msg); s != nil {
+		return depMessage{pkg: s[1], installed: s[2]}
+	}
 	if s := depPackageRe.FindStringSubmatch(msg); s != nil {
 		m.pkg = s[1]
 	}
@@ -108,7 +113,14 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		res.Evidence = "the finding names no package"
 		return res, nil
 	}
-	pinned, found := pinnedVersion(data, filepath.Base(f.Location.Path), meta.pkg)
+	if meta.fixed == "" {
+		meta.fixed = nextFixed(f.Properties["fixedVersions"], meta.installed)
+	}
+	base := filepath.Base(f.Location.Path)
+	pinned, found := pinnedVersion(data, base, meta.pkg)
+	if base == "package-lock.json" {
+		pinned, found = pickCopy(packageLockVersions(data, meta.pkg), meta)
+	}
 	if !found {
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("%s no longer pins %s", path, meta.pkg)
@@ -158,6 +170,65 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 	return res, nil
 }
 
+// nextFixed picks, from the fixed versions of every release line, the one
+// that fixes the installed version: the lowest above it.
+func nextFixed(list, installed string) string {
+	best := ""
+	for _, v := range strings.Split(list, ",") {
+		if _, ok := parseVersion(v); !ok || cmpVersionStrings(v, installed) <= 0 {
+			continue
+		}
+		if best == "" || cmpVersionStrings(v, best) < 0 {
+			best = v
+		}
+	}
+	return best
+}
+
+// packageLockVersions lists every copy of pkg in the lockfile, nested
+// ones included.
+func packageLockVersions(data []byte, pkg string) []string {
+	var doc struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	var out []string
+	if err := json.Unmarshal(data, &doc); err == nil {
+		for key, e := range doc.Packages {
+			if e.Version != "" && (key == "node_modules/"+pkg || strings.HasSuffix(key, "/node_modules/"+pkg)) {
+				out = append(out, e.Version)
+			}
+		}
+	}
+	if len(out) == 0 {
+		if v, ok := packageLockVersion(data, pkg); ok {
+			out = []string{v}
+		}
+	}
+	slices.SortFunc(out, cmpVersionStrings)
+	return out
+}
+
+// pickCopy chooses which copy to judge: the flagged version if any copy
+// still has it, else one still short of the fix, else the highest.
+func pickCopy(versions []string, meta depMessage) (string, bool) {
+	if len(versions) == 0 {
+		return "", false
+	}
+	for _, v := range versions {
+		if meta.installed != "" && sameVersion(v, meta.installed) {
+			return v, true
+		}
+	}
+	for _, v := range versions {
+		if meta.fixed != "" && cmpVersionStrings(v, meta.installed) > 0 && cmpVersionStrings(v, meta.fixed) < 0 {
+			return v, true
+		}
+	}
+	return versions[len(versions)-1], true
+}
+
 // depReproducer records the recipe the lock stage turns into a version
 // check: the lockfile, the package, and the affected range as lo..hi.
 // hi is the last vulnerable version — the predecessor of the fixed
@@ -165,7 +236,13 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 	lo := "0"
 	hi := pinned
-	if fixed != "" {
+	// A lockfile can hold several release lines of one package, each with
+	// its own fix, so its range starts at the flagged version and stops
+	// just short of that line's fix.
+	lockfile := filepath.Base(path) == "package-lock.json"
+	if lockfile {
+		lo = pinned
+	} else if fixed != "" {
 		if prev, ok := prevVersion(fixed); ok && cmpVersionStrings(prev, pinned) >= 0 {
 			hi = prev
 		}
@@ -173,15 +250,15 @@ func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 	if _, ok := parseVersion(hi); !ok {
 		return nil
 	}
+	files := map[string]string{"path": path, "package": pkg, "range": lo + ".." + hi}
+	if lockfile && fixed != "" {
+		files["fixed"] = fixed
+	}
 	return &Reproducer{
 		Kind:    "dep-version",
 		Command: []string{"grep", "-nF", pkg, path},
-		Files: map[string]string{
-			"path":    path,
-			"package": pkg,
-			"range":   lo + ".." + hi,
-		},
-		Expect: fmt.Sprintf("%s is still pinned in %s at a version within %s..%s", pkg, path, lo, hi),
+		Files:   files,
+		Expect:  fmt.Sprintf("%s is still pinned in %s at a version within %s..%s", pkg, path, lo, hi),
 	}
 }
 
