@@ -100,11 +100,17 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// oneLine keeps a value inside its comment line; a line break would turn
+// the rest of it into shell code.
+func oneLine(s string) string {
+	return strings.NewReplacer("\n", " ", "\r", " ").Replace(s)
+}
+
 func header(id, kind string, cmd []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s: %s\n", kind, id)
+	fmt.Fprintf(&b, "# %s: %s\n", kind, oneLine(id))
 	if len(cmd) > 0 {
-		fmt.Fprintf(&b, "# reproducer: %s\n", strings.Join(cmd, " "))
+		fmt.Fprintf(&b, "# reproducer: %s\n", oneLine(strings.Join(cmd, " ")))
 	}
 	b.WriteString("set -eu\n")
 	return b.String()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/locktest"
 	"github.com/Munawarhussain729/redgreen/internal/locktest/generator"
+	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
 // lockSummary is the result of a lock or verify run; it doubles as the
@@ -77,6 +78,9 @@ func runLock(ctx context.Context, args []string) int {
 // lockDir generates regression tests for confirmed proofs, or re-runs
 // the saved ones when verify is set.
 func lockDir(ctx context.Context, dir string, verify bool) (*lockSummary, error) {
+	if err := statedir.Check(dir); err != nil {
+		return nil, err
+	}
 	runner := locktest.NewRunner(generator.New())
 	var rep *locktest.Report
 	var err error
