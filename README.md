@@ -7,7 +7,7 @@ scanners, confirms each finding with ordinary code (no AI in the verdict), and t
 confirmed finding into a small test that fails while the bug exists and passes once you
 fix it. Red to green.
 
-> Status: early (v0.2). Expect rough edges.
+> Status: early (v0.4). Expect rough edges.
 
 ## How it works
 
