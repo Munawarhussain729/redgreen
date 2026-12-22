@@ -112,6 +112,12 @@ will vary with project size and network speed.
 - Oracles cover secrets, dependency versions and simple patterns. Other findings stay
   inconclusive.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
+- Generated secret and pattern tests count matching lines in the whole file, not a fixed line
+  number, so adding or moving lines does not turn them green. When several identical lines
+  are flagged, fixing one turns one test green, but the test cannot tell which copy was
+  fixed, and removing an unflagged identical line also counts; rescan to confirm. Adding a
+  new matching line turns a test red. Tests made by older versions must be regenerated with
+  `scan`, `prove` and `lock`.
 - `redgreen lock --verify` runs only `sh` on scripts inside `.redgreen/tests/` and ignores
   any command stored in `status.json`; the scripts themselves still come from the project,
   so read them before running on code you do not trust.

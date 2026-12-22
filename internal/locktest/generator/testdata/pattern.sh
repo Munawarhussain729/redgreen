@@ -4,7 +4,16 @@
 set -eu
 file='internal/db/query.go'
 pattern='fmt\.Sprintf'
-if re="$pattern" awk -v n=42 'NR==n && $0 ~ ENVIRON["re"] {found=1} END {exit found ? 0 : 1}' "$file"; then
+if [ ! -f "$file" ]; then
+  echo fixed
+  exit 0
+fi
+status=0
+count=$(LC_ALL=C grep -Ec -- "$pattern" "$file") || status=$?
+if [ "$status" -gt 1 ]; then
+  exit "$status"
+fi
+if [ "$count" -gt 0 ]; then
   echo 'construct still present: fmt\.Sprintf' >&2
   exit 1
 fi

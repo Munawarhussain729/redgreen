@@ -2,6 +2,9 @@ package generator
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +20,8 @@ import (
 //	pattern - value regex (secret-regex) or construct regex (pattern)
 //	package - dependency name (dep-version)
 //	range   - affected versions as "lo..hi", inclusive (dep-version)
-//	line    - 1-based line to inspect (secret-regex, pattern)
+//	line    - 1-based line that was flagged (secret-regex, pattern)
+//	rank    - which of the flagged identical lines this is, from 1
 //
 // Command is reproduced in the script header for provenance only.
 type recipe struct {
@@ -26,10 +30,11 @@ type recipe struct {
 	pkg     string
 	between string
 	line    int
+	rank    int
 }
 
 var reserved = map[string]bool{
-	"path": true, "pattern": true, "package": true, "range": true, "line": true,
+	"path": true, "pattern": true, "package": true, "range": true, "line": true, "rank": true,
 }
 
 func parseRecipe(r proof.Reproducer) recipe {
@@ -41,6 +46,10 @@ func parseRecipe(r proof.Reproducer) recipe {
 	}
 	if n, err := strconv.Atoi(r.Files["line"]); err == nil {
 		out.line = n
+	}
+	out.rank = 1
+	if n, err := strconv.Atoi(r.Files["rank"]); err == nil && n > 0 {
+		out.rank = n
 	}
 	if out.path == "" {
 		keys := make([]string, 0, len(r.Files))
@@ -116,19 +125,48 @@ func header(id, kind string, cmd []string) string {
 	return b.String()
 }
 
-// presentScript exits non-zero while pattern is found in path. When line is
-// positive only that line is inspected.
-func presentScript(id, kind, path, pattern string, line int, cmd []string, found string) string {
+// allowedMatches is how many matching lines may remain once this finding
+// is fixed: the number there now, less this finding's rank among the
+// flagged ones. Fixing one of several identical lines so turns exactly
+// one of their tests green.
+func allowedMatches(dir, path, pattern string, rank int) int {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return 0
+	}
+	data, err := os.ReadFile(filepath.Join(dir, path))
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if re.MatchString(line) {
+			n++
+		}
+	}
+	return max(n-rank, 0)
+}
+
+// presentScript exits non-zero while more than allowed lines of path match
+// pattern. It counts over the whole file, so lines added or moved around
+// the flagged one do not turn it green.
+func presentScript(id, kind, path, pattern string, allowed int, cmd []string, found string) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString(header(id, kind, cmd))
 	fmt.Fprintf(&b, "file=%s\n", shellQuote(path))
 	fmt.Fprintf(&b, "pattern=%s\n", shellQuote(pattern))
-	if line > 0 {
-		fmt.Fprintf(&b, "if re=\"$pattern\" awk -v n=%d 'NR==n && $0 ~ ENVIRON[\"re\"] {found=1} END {exit found ? 0 : 1}' \"$file\"; then\n", line)
-	} else {
-		b.WriteString("if grep -Eq -- \"$pattern\" \"$file\"; then\n")
-	}
+	b.WriteString(`if [ ! -f "$file" ]; then
+  echo fixed
+  exit 0
+fi
+status=0
+count=$(LC_ALL=C grep -Ec -- "$pattern" "$file") || status=$?
+if [ "$status" -gt 1 ]; then
+  exit "$status"
+fi
+`)
+	fmt.Fprintf(&b, "if [ \"$count\" -gt %d ]; then\n", allowed)
 	fmt.Fprintf(&b, "  echo %s >&2\n", shellQuote(found))
 	b.WriteString("  exit 1\n")
 	b.WriteString("fi\n")
