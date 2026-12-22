@@ -30,7 +30,8 @@ osv-scanner, checkov, opengrep). Report those to their own projects.
 - The AI triage package sends redacted finding details to an AI CLI you are already logged
   into. That CLI has read-only file tools inside the scanned directory, so it may read files
   there; redaction covers the prompt, not what the tool reads. redgreen never reads or
-  forwards your login tokens.
+  forwards your login tokens. The scanned project's own
+  Claude settings, hooks and MCP servers are not loaded; your user settings still apply.
 - The MCP `redgreen_triage` and `redgreen_verify` tools are off by default. `--allow-triage`
   exposes triage (shares redacted findings with an AI CLI); `--allow-verify` exposes verify
   (executes `.redgreen/tests/` scripts), so enable it only for repos you trust.
