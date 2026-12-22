@@ -7,7 +7,7 @@ scanners, confirms each finding with ordinary code (no AI in the verdict), and t
 confirmed finding into a small test that fails while the bug exists and passes once you
 fix it. Red to green.
 
-> Status: early (v0.2). Expect rough edges.
+> Status: early (v0.4). Expect rough edges.
 
 ## How it works
 
@@ -52,7 +52,26 @@ redgreen lock --verify .
 ```
 
 Everything is written under `.redgreen/` in the scanned directory. Add it to `.gitignore`,
-or commit `.redgreen/tests/` if you want the regression tests in your repo.
+or commit `.redgreen/tests/` if you want the regression tests in your repo. redgreen refuses
+to run if `.redgreen` or anything inside it is a symlink.
+
+## MCP server
+
+`redgreen mcp` runs the pipeline as MCP tools over stdio, so an agent can drive it
+directly:
+
+```
+claude mcp add redgreen -- redgreen mcp --root ~/Projects/yourrepo
+```
+
+Tools: `redgreen_scan`, `redgreen_prove`, `redgreen_lock` and
+`redgreen_report`. Each takes a `dir` and returns a short summary plus structured
+counts. `--root` bounds which directories the tools may touch (default: the working
+directory); relative `dir` values resolve against the root and anything outside it
+is refused. `redgreen_triage` is off by default because it sends redacted findings
+to an AI CLI — start with `--allow-triage` to expose it. `redgreen_verify` is off
+by default because it executes shell scripts in the project's `.redgreen/tests/`
+directory — start with `--allow-verify` only for repos you trust.
 
 ## What leaves your machine
 
@@ -63,7 +82,9 @@ or commit `.redgreen/tests/` if you want the regression tests in your repo.
   logged into (currently Claude Code). That CLI runs with read-only file tools inside the
   scanned directory, so it can read files there to judge a finding; redaction applies to the
   prompt, not to what the tool reads. Skip `triage` on code you cannot share with that
-  provider. redgreen never reads or forwards your login tokens.
+  provider. redgreen never reads or forwards your login tokens. The scanned
+  project's own Claude settings, hooks and MCP servers are not loaded; your user settings are,
+  so permissions you granted there still apply.
 
 ## Footprint
 
@@ -91,12 +112,15 @@ will vary with project size and network speed.
 - Oracles cover secrets, dependency versions and simple patterns. Other findings stay
   inconclusive.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
+- `redgreen lock --verify` runs only `sh` on scripts inside `.redgreen/tests/` and ignores
+  any command stored in `status.json`; the scripts themselves still come from the project,
+  so read them before running on code you do not trust.
 - `.redgreen/` holds scan results and generated tests for the project. Add it to your
   `.gitignore` unless you want to commit the tests.
 
 ## Roadmap
 
-More oracles and test generators, an MCP server mode, and an optional Claude Code skill.
+More oracles and test generators, and an optional Claude Code skill.
 
 ## License
 
