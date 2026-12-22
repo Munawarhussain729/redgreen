@@ -4,7 +4,16 @@
 set -eu
 file='config/app.yml'
 pattern='[A-Z0-9]{20}'
-if re="$pattern" awk -v n=7 'NR==n && $0 ~ ENVIRON["re"] {found=1} END {exit found ? 0 : 1}' "$file"; then
+if [ ! -f "$file" ]; then
+  echo fixed
+  exit 0
+fi
+status=0
+count=$(LC_ALL=C grep -Ec -- "$pattern" "$file") || status=$?
+if [ "$status" -gt 1 ]; then
+  exit "$status"
+fi
+if [ "$count" -gt 0 ]; then
   echo 'still present: [A-Z0-9]{20}' >&2
   exit 1
 fi

@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
@@ -103,6 +105,7 @@ func (r *Runner) Lock(ctx context.Context, dir string) (*Report, error) {
 
 	report := &Report{}
 	states := make([]Saved, 0)
+	rankRepeats(recs)
 	for _, rec := range recs {
 		if rec.Result.Verdict != proof.VerdictConfirmed || rec.Result.Reproducer == nil {
 			continue
@@ -152,6 +155,41 @@ func (r *Runner) Lock(ctx context.Context, dir string) (*Report, error) {
 		return nil, err
 	}
 	return report, nil
+}
+
+// rankRepeats numbers the confirmed findings that flag the same pattern in
+// the same file, in line order, so their tests can tell how many of the
+// identical lines must go. Findings on one line share a number.
+func rankRepeats(recs []store.Record) {
+	key := func(r *proof.Reproducer) string {
+		return r.Kind + "\x00" + r.Files["path"] + "\x00" + r.Files["pattern"]
+	}
+	flagged := func(rec store.Record) bool {
+		return rec.Result.Verdict == proof.VerdictConfirmed && rec.Result.Reproducer != nil &&
+			rec.Result.Reproducer.Files["pattern"] != ""
+	}
+	lines := map[string][]int{}
+	for _, rec := range recs {
+		if !flagged(rec) {
+			continue
+		}
+		k := key(rec.Result.Reproducer)
+		line, _ := strconv.Atoi(rec.Result.Reproducer.Files["line"])
+		if !slices.Contains(lines[k], line) {
+			lines[k] = append(lines[k], line)
+		}
+	}
+	for _, l := range lines {
+		slices.Sort(l)
+	}
+	for _, rec := range recs {
+		if !flagged(rec) {
+			continue
+		}
+		line, _ := strconv.Atoi(rec.Result.Reproducer.Files["line"])
+		rank := slices.Index(lines[key(rec.Result.Reproducer)], line) + 1
+		rec.Result.Reproducer.Files["rank"] = strconv.Itoa(rank)
+	}
 }
 
 // Verify re-runs the saved tests and records them as green when they now
