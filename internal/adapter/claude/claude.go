@@ -63,11 +63,17 @@ func (a *Adapter) Run(ctx context.Context, req adapter.Request) (adapter.Respons
 		defer cancel()
 	}
 
+	// The working directory is the project being scanned, which may be
+	// untrusted. Load only the user's own settings, so the project's
+	// hooks and MCP servers never run. Read tools are deliberately not
+	// pre-approved: the default mode keeps them inside the project.
 	args := []string{
 		"-p",
 		"--output-format", "json",
-		"--allowedTools", "Read,Grep,Glob",
 		"--tools", "Read,Grep,Glob",
+		"--setting-sources", "user",
+		"--strict-mcp-config",
+		"--permission-mode", "default",
 	}
 	if req.MaxTurns > 0 {
 		args = append(args, "--max-turns", fmt.Sprintf("%d", req.MaxTurns))

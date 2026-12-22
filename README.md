@@ -82,7 +82,9 @@ directory — start with `--allow-verify` only for repos you trust.
   logged into (currently Claude Code). That CLI runs with read-only file tools inside the
   scanned directory, so it can read files there to judge a finding; redaction applies to the
   prompt, not to what the tool reads. Skip `triage` on code you cannot share with that
-  provider. redgreen never reads or forwards your login tokens.
+  provider. redgreen never reads or forwards your login tokens. The scanned
+  project's own Claude settings, hooks and MCP servers are not loaded; your user settings are,
+  so permissions you granted there still apply.
 
 ## Footprint
 
