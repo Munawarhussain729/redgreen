@@ -7,7 +7,7 @@ import (
 
 // version is the CLI's release version; the MCP server reports it in
 // its serverInfo.
-const version = "0.4.0"
+const version = "0.4.1"
 
 func runVersion(context.Context, []string) int {
 	fmt.Println("redgreen " + version)

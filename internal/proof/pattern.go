@@ -83,6 +83,14 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 		return res, err
 	}
 
+	// A "missing X" rule flags the block that lacks X. That block is still
+	// there after the fix, so checking presence would never turn green.
+	if strings.Contains(f.RuleID, "missing") {
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("%s flags something absent; re-checking the flagged code cannot test it", f.RuleID)
+		return res, nil
+	}
+
 	path := findLocation(dir, f.Location.Path)
 	lines, err := readLines(dir, path)
 	switch {
@@ -138,8 +146,16 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 	for _, a := range anchors {
 		line := 0
 		for i, ln := range lines {
-			if strings.Contains(ln, a) {
+			if !strings.Contains(ln, a) {
+				continue
+			}
+			// The same line can repeat in a file; a copy inside the
+			// flagged region wins over an earlier one.
+			inside := i+1 >= f.Location.StartLine && i+1 <= end
+			if line == 0 || inside {
 				line = i + 1
+			}
+			if inside {
 				break
 			}
 		}
