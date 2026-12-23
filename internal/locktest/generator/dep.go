@@ -44,14 +44,15 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	fmt.Fprintf(&b, "pkg=%s\n", shellQuote(r.pkg))
 	fmt.Fprintf(&b, "lo=%s\n", shellQuote(m[1]))
 	fmt.Fprintf(&b, "hi=%s\n", shellQuote(m[2]))
+	fixed := res.Reproducer.Files["fixed"]
+	if fixed != "" && !plainVersion.MatchString(fixed) {
+		fixed = ""
+	}
 	if filepath.Base(r.path) == "package-lock.json" {
-		fixed := res.Reproducer.Files["fixed"]
-		if fixed != "" && !plainVersion.MatchString(fixed) {
-			fixed = ""
-		}
 		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
 		b.WriteString(lockfileScript)
 	} else {
+		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
 		b.WriteString(versionScript)
 	}
 	content := b.String()
@@ -102,24 +103,83 @@ END { exit bad }
 echo fixed
 `
 
-// versionScript finds the version on the package's lockfile line or in the
-// few lines after it (package-lock.json keeps it on the next line), then
-// exits non-zero while it sits between lo and hi (both inclusive).
-const versionScript = `ver=$(awk -v pkg="$pkg" '
-function ver(s) { if (match(s, /[0-9]+(\.[0-9]+)+/)) return substr(s, RSTART, RLENGTH); return "" }
-!seen && (i = index($0, pkg)) {
-  seen = NR
-  v = ver(substr($0, 1, i - 1) substr($0, i + length(pkg)))
+// versionScript finds the pinned version for the exact package named in
+// pkg, then exits non-zero while it sits in the affected range. When a
+// fixed version is known, every version below it is treated as affected.
+const versionScript = `ver=$(awk -v pkg="$pkg" -v file="$file" '
+function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+function lower(s) { return tolower(s) }
+function normpkg(s, t) { t = lower(trim(s)); gsub(/[\._-]+/, "-", t); return t }
+function ver(s, t) {
+  t = s
+  gsub(/^[^0-9]*/, "", t)
+  if (match(t, /[0-9]+(\.[0-9]+)*[0-9A-Za-z.\-+]*/)) return substr(t, RSTART, RLENGTH)
+  return ""
+}
+BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg) }
+base == "requirements.txt" {
+  line = $0
+  sub(/#.*/, "", line); line = trim(line)
+  if (line == "" || line ~ /^-/) next
+  if (!match(line, /==/)) next
+  name = substr(line, 1, RSTART - 1)
+  rest = substr(line, RSTART + RLENGTH)
+  sub(/[;\[].*$/, "", name)
+  gsub(/[ \t]/, "", rest)
+  if (normpkg(name) != want) next
+  v = ver(rest)
   if (v != "") { print v; exit }
   next
 }
-seen && NR <= seen + 4 { v = ver($0); if (v != "") { print v; exit } }
+base == "go.mod" || base == "go.sum" {
+  n = split($0, f, /[ \t]+/)
+  for (i = 1; i <= n; i++) {
+    if (f[i] != pkg && substr(f[i], length(f[i]) - length(pkg)) != "/" pkg) continue
+    for (j = i + 1; j <= n; j++) {
+      v = f[j]
+      sub(/\/go\.mod$/, "", v)
+      if (v ~ /^v?[0-9]/) { print ver(v); exit }
+    }
+  }
+  next
+}
+base == "Pipfile.lock" {
+  if (match($0, /^[ \t]*"[^"]+"[ \t]*:[ \t]*\{/)) {
+    name = $0
+    sub(/^[ \t]*"/, "", name)
+    sub(/".*$/, "", name)
+    cur = name
+    next
+  }
+  if (cur != "" && normpkg(cur) == want && match($0, /"version"[ \t]*:[ \t]*"[^"]+"/)) {
+    val = $0
+    sub(/.*"version"[ \t]*:[ \t]*"/, "", val)
+    sub(/".*$/, "", val)
+    v = ver(val)
+    if (v != "") { print v; exit }
+  }
+  next
+}
+base == "package.json" {
+  if (match($0, /"[^"]+"[ \t]*:[ \t]*"[^"]+"/)) {
+    name = $0
+    sub(/^[ \t]*"/, "", name)
+    sub(/".*$/, "", name)
+    if (name != pkg) next
+    val = $0
+    sub(/^[^:]*:[ \t]*"/, "", val)
+    sub(/".*$/, "", val)
+    v = ver(val)
+    if (v != "") { print v; exit }
+  }
+  next
+}
 ' "$file" || true)
 if [ -z "$ver" ]; then
   echo fixed
   exit 0
 fi
-awk -v v="$ver" -v lo="$lo" -v hi="$hi" '
+awk -v v="$ver" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" '
 function cmp(a, b,   ai, bi, n, i, x, y) {
   n = split(a, ai, "."); split(b, bi, ".");
   if (length(ai) > n) n = length(ai);
@@ -132,8 +192,12 @@ function cmp(a, b,   ai, bi, n, i, x, y) {
   return 0;
 }
 BEGIN {
-  if (cmp(v, lo) >= 0 && cmp(v, hi) <= 0) {
-    printf "version %s still in affected range %s..%s\n", v, lo, hi > "/dev/stderr";
+  bad = 0
+  if (fixed != "") bad = (cmp(v, lo) >= 0 && cmp(v, fixed) < 0)
+  else bad = (cmp(v, lo) >= 0 && cmp(v, hi) <= 0)
+  if (bad) {
+    if (fixed != "") printf "version %s still below fixed %s\n", v, fixed > "/dev/stderr";
+    else printf "version %s still in affected range %s..%s\n", v, lo, hi > "/dev/stderr";
     exit 1;
   }
 }

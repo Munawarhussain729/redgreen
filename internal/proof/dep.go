@@ -231,14 +231,14 @@ func pickCopy(versions []string, meta depMessage) (string, bool) {
 
 // depReproducer records the recipe the lock stage turns into a version
 // check: the lockfile, the package, and the affected range as lo..hi.
-// hi is the last vulnerable version — the predecessor of the fixed
-// version when that can be computed, else the flagged version itself.
+// hi is the last vulnerable version when no fixed bound is available;
+// when a fixed version is known the reproducer carries it so the test
+// can stay red for every version below that fix.
 func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 	lo := "0"
 	hi := pinned
 	// A lockfile can hold several release lines of one package, each with
-	// its own fix, so its range starts at the flagged version and stops
-	// just short of that line's fix.
+	// its own fix, so its range starts at the flagged version.
 	lockfile := filepath.Base(path) == "package-lock.json"
 	if lockfile {
 		lo = pinned
@@ -251,8 +251,10 @@ func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 		return nil
 	}
 	files := map[string]string{"path": path, "package": pkg, "range": lo + ".." + hi}
-	if lockfile && fixed != "" {
-		files["fixed"] = fixed
+	if fixed != "" {
+		if _, ok := parseVersion(fixed); ok {
+			files["fixed"] = fixed
+		}
 	}
 	return &Reproducer{
 		Kind:    "dep-version",
