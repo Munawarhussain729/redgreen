@@ -72,6 +72,7 @@ type secretCandidate struct {
 	line     int // 1-based
 	floor    float64
 	assigned bool // found via a key = value assignment, not a bare token
+	shaped   bool // matches the rule's own credential shape
 }
 
 func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Result, error) {
@@ -112,7 +113,7 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 	if ruleRe != nil {
 		for i, ln := range region {
 			for _, m := range ruleRe.FindAllString(ln, -1) {
-				cands = append(cands, secretCandidate{value: m, line: f.Location.StartLine + i, floor: secretRuleEntropy})
+				cands = append(cands, secretCandidate{value: m, line: f.Location.StartLine + i, floor: secretRuleEntropy, shaped: true})
 			}
 		}
 		if len(cands) == 0 {
@@ -146,7 +147,7 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 	for i := range cands {
 		c := &cands[i]
 		switch {
-		case looksPlaceholder(c.value):
+		case looksPlaceholder(c.value, c.shaped):
 			sawPlaceholder = true
 		case shannon(c.value) < c.floor:
 			sawWeak = true
@@ -159,7 +160,7 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 
 	switch {
 	case best != nil:
-		pattern := reproducerPattern(*best, ruleRe)
+		pattern := reproducerPattern(*best, ruleRe, lines[best.line-1])
 		if !regexp.MustCompile(pattern).MatchString(lines[best.line-1]) {
 			// a reproducer that cannot see the finding it was built for
 			// proves nothing; do not confirm what the test cannot show
@@ -205,7 +206,7 @@ func secretLine(lines []string, ruleRe *regexp.Regexp) int {
 			cands = genericSecretCandidates([]string{ln}, i+1)
 		} else {
 			for _, m := range ruleRe.FindAllString(ln, -1) {
-				cands = append(cands, secretCandidate{value: m, floor: secretRuleEntropy})
+				cands = append(cands, secretCandidate{value: m, floor: secretRuleEntropy, shaped: true})
 			}
 		}
 		if hasLiveCandidate(cands) {
@@ -226,9 +227,12 @@ func movedSecret(res Result, path string, from, to int) Result {
 // for rules with no fixed shape the class and the length window come
 // from the value itself — never a fixed floor, and never the value in
 // the clear.
-func reproducerPattern(c secretCandidate, ruleRe *regexp.Regexp) string {
+func reproducerPattern(c secretCandidate, ruleRe *regexp.Regexp, line string) string {
 	if ruleRe != nil {
 		return ruleRe.String()
+	}
+	if p := quotedAssignPattern(c.value, line); p != "" {
+		return p
 	}
 	lo, hi := len(c.value)-4, len(c.value)+4
 	if lo < 8 {
@@ -246,6 +250,22 @@ func reproducerPattern(c secretCandidate, ruleRe *regexp.Regexp) string {
 		return `[=:][[:space:]]*["']?` + class + n
 	}
 	return class + n
+}
+
+// quotedAssignPattern matches any quoted literal assigned to the name
+// holding value, so swapping one hardcoded secret for another, of any
+// length or alphabet, stays red. It returns "" when value is not a quoted
+// assignment.
+func quotedAssignPattern(value, line string) string {
+	m := regexp.MustCompile(`([A-Za-z0-9_.-]+)["']?\s*[:=]+\s*["']` + regexp.QuoteMeta(value) + `["']`).FindStringSubmatch(line)
+	if m == nil {
+		return ""
+	}
+	p := ereLiteral(m[1]) + `["']?[[:space:]]*[:=]+[[:space:]]*["'][^"']{8,}["']`
+	if !regexp.MustCompile(p).MatchString(line) {
+		return ""
+	}
+	return p
 }
 
 // tokenCharset reports whether every byte of v fits the base64-ish class
@@ -284,25 +304,49 @@ func genericSecretCandidates(region []string, startLine int) []secretCandidate {
 // rather than a placeholder or padding.
 func hasLiveCandidate(cands []secretCandidate) bool {
 	for _, c := range cands {
-		if !looksPlaceholder(c.value) && shannon(c.value) >= c.floor {
+		if !looksPlaceholder(c.value, c.shaped) && shannon(c.value) >= c.floor {
 			return true
 		}
 	}
 	return false
 }
 
+// placeholderMarks are words that give away a value nobody issued.
+var placeholderMarks = []string{
+	"example", "sample", "dummy", "fake", "changeme", "change-me",
+	"replace", "your_", "your-", "insert", "placeholder", "redacted",
+	"notasecret", "not-a-secret", "xxxxx", "abcde", "asdf", "qwerty",
+	"foobar", "****",
+}
+
+// standaloneMark matches a placeholder word that is not buried inside a
+// longer run of letters and digits.
+var standaloneMark = func() *regexp.Regexp {
+	quoted := make([]string, len(placeholderMarks))
+	for i, m := range placeholderMarks {
+		quoted[i] = regexp.QuoteMeta(m)
+		if c := m[len(m)-1]; c >= 'a' && c <= 'z' {
+			quoted[i] += `(?:[^a-z0-9]|$)`
+		}
+	}
+	return regexp.MustCompile(`(?:^|[^a-z0-9])(?:` + strings.Join(quoted, "|") + `)`)
+}()
+
 // looksPlaceholder spots the values scanners flag that were never real:
-// documented examples, templates, variable references and padding.
-func looksPlaceholder(v string) bool {
+// documented examples, templates, variable references and padding. A
+// random key can spell a mark by chance, so a value with a credential's
+// own shape needs the mark to stand alone, "example" aside.
+func looksPlaceholder(v string, shaped bool) bool {
 	l := strings.ToLower(v)
-	for _, mark := range []string{
-		"example", "sample", "dummy", "fake", "changeme", "change-me",
-		"replace", "your_", "your-", "insert", "placeholder", "redacted",
-		"notasecret", "not-a-secret", "xxxxx", "abcde", "asdf", "qwerty",
-		"foobar", "****",
-	} {
-		if strings.Contains(l, mark) {
+	if shaped {
+		if strings.Contains(l, "example") || standaloneMark.MatchString(l) {
 			return true
+		}
+	} else {
+		for _, mark := range placeholderMarks {
+			if strings.Contains(l, mark) {
+				return true
+			}
 		}
 	}
 	// variable references and templates are not literal credentials
