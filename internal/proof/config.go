@@ -74,6 +74,17 @@ func isWorkflowPath(path string) bool {
 	return strings.Contains(clean, ".github/workflows/")
 }
 
+func configReproducer(kind, path string) *Reproducer {
+	return &Reproducer{
+		Kind: "config",
+		Files: map[string]string{
+			"kind": kind,
+			"path": path,
+		},
+		Expect: fmt.Sprintf("config issue %s is still present in %s", kind, path),
+	}
+}
+
 func (o configOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Result, error) {
 	res := Result{FindingID: f.ID, Oracle: o.Name()}
 	if err := ctx.Err(); err != nil {
@@ -83,6 +94,12 @@ func (o configOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 	data, err := readFile(dir, path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if alt, ok := o.findRenamed(dir, f); ok {
+			res.Verdict = VerdictConfirmed
+			res.Evidence = fmt.Sprintf("%s no longer exists but %s still has the issue", path, alt.path)
+			res.Reproducer = configReproducer(alt.kind, f.Location.Path)
+			return res, nil
+		}
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("%s no longer exists", path)
 		return res, nil
@@ -104,6 +121,56 @@ func (o configOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 		res.Evidence = "config oracle does not support this rule"
 		return res, nil
 	}
+}
+
+type renamedHit struct {
+	path string
+	kind string
+}
+
+func (o configOracle) findRenamed(dir string, f finding.Finding) (renamedHit, bool) {
+	globs := []string{}
+	switch {
+	case isDockerfileUserRule(f), isDockerfileHealthcheckRule(f):
+		globs = []string{"Dockerfile", "Dockerfile.*"}
+	case isWorkflowPermRule(f):
+		globs = []string{".github/workflows/*.yml", ".github/workflows/*.yaml"}
+	default:
+		return renamedHit{}, false
+	}
+	orig := filepath.Clean(f.Location.Path)
+	seen := map[string]bool{}
+	for _, g := range globs {
+		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(g)))
+		for _, m := range matches {
+			rel, err := filepath.Rel(dir, m)
+			if err != nil {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if filepath.Clean(rel) == orig || seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			data, err := readFile(dir, rel)
+			if err != nil {
+				continue
+			}
+			res := Result{FindingID: f.ID, Oracle: o.Name()}
+			switch {
+			case isDockerfileUserRule(f):
+				res = o.proveDockerfileUser(res, rel, string(data))
+			case isDockerfileHealthcheckRule(f):
+				res = o.proveDockerfileHealthcheck(res, rel, string(data))
+			case isWorkflowPermRule(f):
+				res = o.proveWorkflowPerms(res, rel, string(data))
+			}
+			if res.Verdict == VerdictConfirmed && res.Reproducer != nil {
+				return renamedHit{path: rel, kind: res.Reproducer.Files["kind"]}, true
+			}
+		}
+	}
+	return renamedHit{}, false
 }
 
 type dockerInstruction struct {
@@ -209,6 +276,7 @@ func (o configOracle) proveDockerfileUser(res Result, path, content string) Resu
 	if name == "root" || name == "0" {
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s final stage runs as %s", path, name)
+		res.Reproducer = configReproducer("dockerfile-user-root", path)
 		return res
 	}
 	res.Verdict = VerdictRefuted
@@ -227,6 +295,7 @@ func (o configOracle) proveDockerfileHealthcheck(res Result, path, content strin
 	if len(fields) > 0 && strings.EqualFold(fields[0], "NONE") {
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s final stage disables healthchecks with HEALTHCHECK NONE", path)
+		res.Reproducer = configReproducer("dockerfile-healthcheck-none", path)
 		return res
 	}
 	res.Verdict = VerdictRefuted
@@ -337,6 +406,7 @@ func (o configOracle) proveWorkflowPerms(res Result, path, content string) Resul
 		case "write-all":
 			res.Verdict = VerdictConfirmed
 			res.Evidence = fmt.Sprintf("%s sets top-level permissions to write-all", path)
+			res.Reproducer = configReproducer("workflow-permissions-write-all", path)
 		case "read-all", "{}":
 			res.Verdict = VerdictRefuted
 			res.Evidence = fmt.Sprintf("%s sets top-level permissions to %s", path, value)
@@ -365,6 +435,7 @@ func (o configOracle) proveWorkflowPerms(res Result, path, content string) Resul
 		if !jobHasPermissions(job) {
 			res.Verdict = VerdictConfirmed
 			res.Evidence = fmt.Sprintf("%s has no top-level permissions and a job without its own", path)
+			res.Reproducer = configReproducer("workflow-permissions-missing", path)
 			return res
 		}
 	}
