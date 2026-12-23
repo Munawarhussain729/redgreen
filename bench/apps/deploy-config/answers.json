@@ -1,0 +1,10 @@
+{
+  "app": "deploy-config",
+  "items": [
+    {"id": "root-user", "class": "config", "file": "Dockerfile", "line": 5, "vulnerable": true},
+    {"id": "healthcheck-none", "class": "config", "file": "Dockerfile.worker", "line": 4, "vulnerable": true},
+    {"id": "safe-dockerfile", "class": "config", "file": "Dockerfile.web", "line": 5, "vulnerable": false},
+    {"id": "write-all", "class": "config", "file": ".github/workflows/release.yml", "line": 3, "vulnerable": true},
+    {"id": "read-only-workflow", "class": "config", "file": ".github/workflows/test.yml", "line": 4, "vulnerable": false}
+  ]
+}

@@ -1,0 +1,7 @@
+import { db } from "@/lib/db";
+
+export async function GET(req: Request) {
+  const q = new URL(req.url).searchParams.get("q");
+  const rows = await db.query("SELECT * FROM products WHERE name = $1", [q]);
+  return Response.json(rows);
+}
