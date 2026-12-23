@@ -136,6 +136,15 @@ cp -r skills/redgreen ~/.claude/skills/
 
 More oracles and test generators.
 
+## Contribute and give feedback
+
+- Tried it? Tell us how it went in [Discussions](https://github.com/Munawarhussain729/redgreen/discussions),
+  good or bad.
+- Found a wrong result? [Open an issue](https://github.com/Munawarhussain729/redgreen/issues/new/choose).
+- Want to add an oracle or a fix? Read [CONTRIBUTING.md](CONTRIBUTING.md).
+- If redgreen is useful to you, a star helps others find it.
+- Interested in backing or investing in the project? Start a discussion.
+
 ## License
 
 Apache-2.0
