@@ -50,6 +50,11 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	}
 	if filepath.Base(r.path) == "package-lock.json" {
 		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
+		fixedVersions := res.Reproducer.Files["fixedVersions"]
+		if fixedVersions != "" && !plainVersionList.MatchString(fixedVersions) {
+			fixedVersions = ""
+		}
+		fmt.Fprintf(&b, "fixed_versions=%s\n", shellQuote(fixedVersions))
 		b.WriteString(lockfileScript)
 	} else {
 		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
@@ -66,15 +71,17 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 }
 
 var plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
+var plainVersionList = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*(,[0-9]+(\.[0-9]+)*)*$`)
 
 // lockfileScript reads the version of every copy of the package in a
-// package-lock.json and exits non-zero while any copy is at least lo and
-// below fixed (or, with no known fix, no higher than hi).
+// package-lock.json and exits non-zero while any copy is below fixed.
+// A copy is not vulnerable when a fixed version exists for the same major
+// release line and the copy is at/above that fix.
 const lockfileScript = `if [ ! -f "$file" ]; then
   echo fixed
   exit 0
 fi
-awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" '
+awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" -v fixed_versions="$fixed_versions" '
 function cmp(a, b,   ai, bi, n, m, i, x, y) {
   n = split(a, ai, "."); m = split(b, bi, ".");
   if (m > n) n = m;
@@ -85,15 +92,43 @@ function cmp(a, b,   ai, bi, n, m, i, x, y) {
   }
   return 0;
 }
+function major(v, a) { split(v, a, "."); return a[1] + 0 }
+function sameline(v, fv,   av, af) {
+  split(v, av, "."); split(fv, af, ".")
+  if ((av[1] + 0) != (af[1] + 0)) return 0
+  if (length(av) > 1 && length(af) > 1) return ((av[2] + 0) == (af[2] + 0))
+  return 1
+}
+function vulnerable(v,   m, i, fv, has_line) {
+  if (fixed == "") return (cmp(v, lo) >= 0 && cmp(v, hi) <= 0)
+  if (cmp(v, fixed) >= 0) return 0
+  has_line = 0
+  for (i = 1; i <= nfix; i++) {
+    fv = fixes[i]
+    if (!sameline(v, fv)) continue
+    has_line = 1
+    if (cmp(v, fv) >= 0) return 0
+  }
+  if (has_line) return 1
+  return (cmp(v, fixed) < 0)
+}
+BEGIN {
+  nfix = 0
+  if (fixed_versions != "") nfix = split(fixed_versions, fixes, ",")
+  else if (fixed != "") { fixes[1] = fixed; nfix = 1 }
+}
 /^[ \t]*"[^"]*": *[{]/ {
   split($0, q, "\""); key = q[2]; want = "node_modules/" pkg
   tail = substr(key, length(key) - length(want))
   hit = (key == want || tail == "/" want || key == pkg)
-  next
 }
-hit && /^[ \t]*"version":/ {
-  split($0, q, "\""); v = q[4]; hit = 0
-  if (cmp(v, lo) >= 0 && (fixed != "" ? cmp(v, fixed) < 0 : cmp(v, hi) <= 0)) {
+hit && /"version"[ \t]*:/ {
+  line = $0
+  sub(/.*"version"[ \t]*:[ \t]*"/, "", line)
+  v = line
+  sub(/".*$/, "", v)
+  hit = 0
+  if (v != "" && vulnerable(v)) {
     printf "version %s of %s is still vulnerable\n", v, pkg > "/dev/stderr"
     bad = 1
   }
@@ -106,7 +141,11 @@ echo fixed
 // versionScript finds the pinned version for the exact package named in
 // pkg, then exits non-zero while it sits in the affected range. When a
 // fixed version is known, every version below it is treated as affected.
-const versionScript = `ver=$(awk -v pkg="$pkg" -v file="$file" '
+const versionScript = `ver_file="$file"
+if [ "$(basename -- "$file")" = "go.sum" ] && [ -f "$(dirname -- "$file")/go.mod" ]; then
+  ver_file="$(dirname -- "$file")/go.mod"
+fi
+ver=$(awk -v pkg="$pkg" -v file="$ver_file" '
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function lower(s) { return tolower(s) }
 function normpkg(s, t) { t = lower(trim(s)); gsub(/[\._-]+/, "-", t); return t }
@@ -116,7 +155,18 @@ function ver(s, t) {
   if (match(t, /[0-9]+(\.[0-9]+)*[0-9A-Za-z.\-+]*/)) return substr(t, RSTART, RLENGTH)
   return ""
 }
-BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg) }
+function cmp(a, b,   ai, bi, n, i, x, y) {
+  n = split(a, ai, "."); split(b, bi, ".");
+  if (length(ai) > n) n = length(ai);
+  if (length(bi) > n) n = length(bi);
+  for (i = 1; i <= n; i++) {
+    x = ai[i] + 0; y = bi[i] + 0;
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  return 0;
+}
+BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg); best = "" }
 base == "requirements.txt" {
   line = $0
   sub(/#.*/, "", line); line = trim(line)
@@ -138,7 +188,10 @@ base == "go.mod" || base == "go.sum" {
     for (j = i + 1; j <= n; j++) {
       v = f[j]
       sub(/\/go\.mod$/, "", v)
-      if (v ~ /^v?[0-9]/) { print ver(v); exit }
+      if (v ~ /^v?[0-9]/) {
+        vv = ver(v)
+        if (vv != "" && (best == "" || cmp(vv, best) > 0)) best = vv
+      }
     }
   }
   next
@@ -174,7 +227,8 @@ base == "package.json" {
   }
   next
 }
-' "$file" || true)
+END { if (best != "") print best }
+' "$ver_file" || true)
 if [ -z "$ver" ]; then
   echo fixed
   exit 0
