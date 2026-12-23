@@ -53,6 +53,8 @@ func (g configGen) Generate(_ context.Context, dir string, f finding.Finding, re
 	return t, nil
 }
 
+// knownVulnerableConfigs lists the other files that already have the
+// problem, using the script's own search and check so both sides agree.
 func knownVulnerableConfigs(dir, target, kind string) []string {
 	if dir == "" {
 		return nil
@@ -61,55 +63,42 @@ func knownVulnerableConfigs(dir, target, kind string) []string {
 	if _, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(target))); err != nil {
 		return nil
 	}
-	globs := configGlobs(kind)
-	seen := map[string]bool{}
-	var out []string
-	for _, g := range globs {
-		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(g)))
-		for _, m := range matches {
-			rel, err := filepath.Rel(dir, m)
-			if err != nil {
-				continue
-			}
-			rel = filepath.ToSlash(rel)
-			if rel == target || seen[rel] {
-				continue
-			}
-			seen[rel] = true
-			if configFileVulnerable(dir, rel, kind) {
-				out = append(out, rel)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func configGlobs(kind string) []string {
-	switch kind {
-	case "dockerfile-user-root", "dockerfile-healthcheck-none":
-		return []string{"Dockerfile", "Dockerfile.*"}
-	case "workflow-permissions-write-all", "workflow-permissions-missing":
-		return []string{".github/workflows/*.yml", ".github/workflows/*.yaml"}
-	default:
-		return nil
-	}
-}
-
-func configFileVulnerable(dir, rel, kind string) bool {
-	script := "kind=" + shellQuote(kind) + "\n" + configVulnFunc + "\nvuln " + shellQuote(rel) + "\n"
+	script := "kind=" + shellQuote(kind) + "\n" + configVulnFunc + configCandidatesFunc + `
+candidates | while IFS= read -r c; do
+  c=${c#./}
+  rc=0
+  vuln "$c" || rc=$?
+  [ "$rc" -ne 10 ] || printf '%s\n' "$c"
+done
+`
 	cmd := exec.Command("sh", "-c", script)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	err := cmd.Run()
-	if err == nil {
-		return false
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
 	}
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		return exitErr.ExitCode() == 10
+	var known []string
+	for _, rel := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if rel != "" && rel != target {
+			known = append(known, rel)
+		}
 	}
-	return false
+	sort.Strings(known)
+	return known
 }
+
+const configCandidatesFunc = `
+candidates() {
+  case "$kind" in
+    dockerfile-*)
+      find . -type f \( -name 'Dockerfile' -o -name 'Dockerfile.*' \) ! -path './.git/*' ! -path './.redgreen/*' ! -path '*/node_modules/*' 2>/dev/null || true
+      ;;
+    workflow-*)
+      find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null || true
+      ;;
+  esac
+}
+`
 
 const configVulnFunc = `vuln() {
   _f="$1"
@@ -233,7 +222,7 @@ BEGIN {
 ' "$_f"
 }`
 
-const configScript = configVulnFunc + `
+const configScript = configVulnFunc + configCandidatesFunc + `
 
 is_known() {
   _p="$1"
@@ -257,17 +246,7 @@ if [ -f "$file" ]; then
   exit 0
 fi
 
-case "$kind" in
-  dockerfile-user-root|dockerfile-healthcheck-none)
-    candidates=$(find . -type f \( -name 'Dockerfile' -o -name 'Dockerfile.*' \) ! -path './.git/*' ! -path './.redgreen/*' ! -path './node_modules/*' 2>/dev/null || true)
-    ;;
-  workflow-permissions-write-all|workflow-permissions-missing)
-    candidates=$(find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) ! -path './.git/*' ! -path './.redgreen/*' ! -path './node_modules/*' 2>/dev/null || true)
-    ;;
-  *)
-    candidates=""
-    ;;
-esac
+candidates=$(candidates)
 
 if [ -n "$candidates" ]; then
   echo "$candidates" | while IFS= read -r c; do

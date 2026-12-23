@@ -22,70 +22,70 @@ func TestConfigAgreesWithOracle(t *testing.T) {
 		setup   func(dir string) error
 	}{
 		{
-			name: "dockerfile root user",
-			file: "Dockerfile",
+			name:    "dockerfile root user",
+			file:    "Dockerfile",
 			content: "FROM alpine:3.20\r\n# comment\r\nUSER root\r\n",
-			tool: "checkov", rule: "CKV_DOCKER_3",
+			tool:    "checkov", rule: "CKV_DOCKER_3",
 		},
 		{
-			name: "dockerfile root user with group and continuation",
-			file: "Dockerfile",
+			name:    "dockerfile root user with group and continuation",
+			file:    "Dockerfile",
 			content: "FROM alpine:3.20\nRUN echo hi \\\n  && echo bye\nUSER 0:0\n",
-			tool: "opengrep", rule: "dockerfile.security.last-user-is-root.last-user-is-root",
+			tool:    "opengrep", rule: "dockerfile.security.last-user-is-root.last-user-is-root",
 		},
 		{
-			name: "dockerfile non-root user",
-			file: "Dockerfile.prod",
+			name:    "dockerfile non-root user",
+			file:    "Dockerfile.prod",
 			content: "FROM alpine:3.20\nUSER app\n",
-			tool: "trivy", rule: "DS002",
+			tool:    "trivy", rule: "DS002",
 		},
 		{
-			name: "dockerfile no user inconclusive",
-			file: "Dockerfile",
+			name:    "dockerfile no user inconclusive",
+			file:    "Dockerfile",
 			content: "FROM golang:1.23 AS build\nUSER root\nFROM alpine:3.20\nRUN echo hi\n",
-			tool: "checkov", rule: "CKV_DOCKER_3",
+			tool:    "checkov", rule: "CKV_DOCKER_3",
 		},
 		{
-			name: "dockerfile healthcheck none",
-			file: "Dockerfile",
+			name:    "dockerfile healthcheck none",
+			file:    "Dockerfile",
 			content: "FROM alpine:3.20\nHEALTHCHECK NONE\n",
-			tool: "checkov", rule: "CKV_DOCKER_2",
+			tool:    "checkov", rule: "CKV_DOCKER_2",
 		},
 		{
-			name: "dockerfile healthcheck present",
-			file: "Dockerfile",
+			name:    "dockerfile healthcheck present",
+			file:    "Dockerfile",
 			content: "from alpine:3.20\nhealthcheck --interval=30s \\\n  CMD curl -f http://localhost/\n",
-			tool: "trivy", rule: "DS026",
+			tool:    "trivy", rule: "DS026",
 		},
 		{
-			name: "workflow write-all quoted inline comment",
-			file: ".github/workflows/ci.yml",
+			name:    "workflow write-all quoted inline comment",
+			file:    ".github/workflows/ci.yml",
 			content: "name: ci\non: push\npermissions: \"write-all\" # nope\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
-			tool: "checkov", rule: "CKV2_GHA_1",
+			tool:    "checkov", rule: "CKV2_GHA_1",
 		},
 		{
-			name: "workflow missing top-level permissions",
-			file: ".github/workflows/ci.yml",
+			name:    "workflow missing top-level permissions",
+			file:    ".github/workflows/ci.yml",
 			content: "name: ci\non: push\njobs:\n  build:\n    permissions:\n      contents: read\n  deploy:\n    runs-on: ubuntu-latest\n",
-			tool: "checkov", rule: "CKV2_GHA_1",
+			tool:    "checkov", rule: "CKV2_GHA_1",
 		},
 		{
-			name: "workflow scoped top-level permissions",
-			file: ".github/workflows/ci.yml",
+			name:    "workflow scoped top-level permissions",
+			file:    ".github/workflows/ci.yml",
 			content: "name: ci\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
-			tool: "checkov", rule: "CKV2_GHA_1",
+			tool:    "checkov", rule: "CKV2_GHA_1",
 		},
 		{
-			name: "workflow nested keys not confused",
-			file: ".github/workflows/reusable.yaml",
+			name:    "workflow nested keys not confused",
+			file:    ".github/workflows/reusable.yaml",
 			content: "name: reusable\non:\n  workflow_call:\n    inputs:\n      x:\n        type: string\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
-			tool: "checkov", rule: "CKV2_GHA_1",
+			tool:    "checkov", rule: "CKV2_GHA_1",
 		},
 		{
-			name: "renamed dockerfile with same problem stays red",
-			file: "Dockerfile",
+			name:    "renamed dockerfile with same problem stays red",
+			file:    "Dockerfile",
 			content: "",
-			tool: "checkov", rule: "CKV_DOCKER_3",
+			tool:    "checkov", rule: "CKV_DOCKER_3",
 			setup: func(dir string) error {
 				// original path missing; vulnerable file moved to Dockerfile.prod
 				return os.WriteFile(filepath.Join(dir, "Dockerfile.prod"), []byte("FROM alpine:3.20\nUSER root\n"), 0o644)
@@ -241,5 +241,47 @@ func TestConfigGeneratorStaysRedForVariableOrEmptyUser(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: expected red, got green: %s", c.name, out)
 		}
+	}
+}
+
+// Deleting one of two vulnerable Dockerfiles fixes it, wherever they sit.
+func TestConfigDeletedNestedFileIsFixed(t *testing.T) {
+	dir := t.TempDir()
+	body := []byte("FROM a\nUSER root\n")
+	for _, p := range []string{"apps/api/Dockerfile", "apps/web/Dockerfile"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	test, err := New().Generate(context.Background(), dir, finding.Finding{ID: "f"},
+		proof.Result{Reproducer: &proof.Reproducer{Kind: "config", Files: map[string]string{
+			"kind": "dockerfile-user-root", "path": "apps/web/Dockerfile"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "t.sh")
+	if err := os.WriteFile(script, test.Content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	red := func() bool {
+		cmd := exec.Command("sh", script)
+		cmd.Dir = dir
+		return cmd.Run() != nil
+	}
+	web := filepath.Join(dir, "apps/web/Dockerfile")
+	if err := os.Rename(web, web+".prod"); err != nil {
+		t.Fatal(err)
+	}
+	if !red() {
+		t.Error("green after a rename")
+	}
+	if err := os.Remove(web + ".prod"); err != nil {
+		t.Fatal(err)
+	}
+	if red() {
+		t.Error("red after the file was deleted")
 	}
 }
