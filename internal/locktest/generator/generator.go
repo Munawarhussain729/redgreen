@@ -24,6 +24,7 @@ func New() *Registry {
 		secretRegex{},
 		depVersion{},
 		pattern{},
+		configGen{},
 	}}
 }
 
@@ -53,7 +54,7 @@ func (r *Registry) Kinds() []string {
 }
 
 func kindsOf(g locktest.Generator) []string {
-	for _, kind := range []string{"secret-regex", "dep-version", "pattern"} {
+	for _, kind := range []string{"secret-regex", "dep-version", "pattern", "config"} {
 		probe := proof.Reproducer{Kind: kind}
 		if g.Supports(probe) {
 			return []string{kind}

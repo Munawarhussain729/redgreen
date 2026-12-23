@@ -109,7 +109,8 @@ will vary with project size and network speed.
 
 - opengrep runs from an image we build ourselves (see docker/opengrep/); it needs
   network access to download its ruleset on each scan.
-- Oracles cover secrets, dependency versions and simple patterns. Other findings stay
+- Oracles cover secrets, dependency versions, simple patterns and a few configuration rules
+  (Dockerfile `USER` and `HEALTHCHECK`, GitHub workflow permissions). Other findings stay
   inconclusive.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
 - Generated secret and pattern tests count matching lines in the whole file, not a fixed line
