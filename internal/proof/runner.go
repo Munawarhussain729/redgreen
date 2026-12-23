@@ -54,7 +54,7 @@ type Runner struct {
 
 // Oracles returns the built-in oracles in the order they are tried.
 func Oracles() []Oracle {
-	return []Oracle{secretOracle{}, depOracle{}, patternOracle{}}
+	return []Oracle{secretOracle{}, depOracle{}, configOracle{}, patternOracle{}}
 }
 
 func NewRunner(oracles []Oracle) *Runner {
