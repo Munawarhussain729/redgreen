@@ -51,7 +51,57 @@ func TestPackageLockScript(t *testing.T) {
 		{"top copy vulnerable", lock("2.0.0", "2.1.3"), true},
 		{"nested copy vulnerable", lock("2.1.3", "2.0.0"), true},
 		{"later patch still below fix", lock("2.0.5", "2.1.3"), true},
+		{"downgrade below range stays vulnerable", lock("0.9.0", "2.1.3"), true},
 		{"all fixed", lock("2.1.0", "2.1.3"), false},
+	} {
+		dir := t.TempDir()
+		for name, content := range map[string]string{"package-lock.json": c.content, "t.sh": string(test.Content)} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "t.sh")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != c.red {
+			t.Errorf("%s: red = %t, want %t: %s", c.name, err != nil, c.red, out)
+		}
+	}
+}
+
+func TestPackageLockScriptSameMajorFixedVersions(t *testing.T) {
+	test, err := New().Generate(context.Background(), "", finding.Finding{ID: "f"}, proof.Result{
+		Reproducer: &proof.Reproducer{Kind: "dep-version", Files: map[string]string{
+			"path": "package-lock.json", "package": "a", "range": "0..2.0.0", "fixed": "2.0.2", "fixedVersions": "1.1.12,2.0.2",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		content string
+		red     bool
+	}{
+		{
+			name: "same-major vulnerable copy is red",
+			content: `{
+  "packages": {
+    "node_modules/a": {"version": "2.0.0"},
+    "node_modules/b/node_modules/a": {"version": "1.1.12"}
+  }
+}`,
+			red: true,
+		},
+		{
+			name: "other release line already fixed is green",
+			content: `{
+  "packages": {
+    "node_modules/a": {"version": "1.1.12"}
+  }
+}`,
+			red: false,
+		},
 	} {
 		dir := t.TempDir()
 		for name, content := range map[string]string{"package-lock.json": c.content, "t.sh": string(test.Content)} {

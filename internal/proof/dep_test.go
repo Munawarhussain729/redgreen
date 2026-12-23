@@ -103,7 +103,7 @@ func TestDepProve(t *testing.T) {
 			name: "package-lock below fixed",
 			path: "package-lock.json", content: []string{pkglock},
 			msg:     "Package: lodash\nInstalled Version: 4.17.20\nFixed Version: 4.17.21",
-			verdict: VerdictConfirmed, wantReproRange: "4.17.20..4.17.20",
+			verdict: VerdictConfirmed, wantReproRange: "0..4.17.20",
 		},
 		{
 			name: "package-lock fixed",
@@ -163,6 +163,127 @@ func TestDepFirstTokenPackage(t *testing.T) {
 	m = parseDepMessage("openssl: denial of service via malformed certificate")
 	if m.pkg != "openssl" {
 		t.Fatalf("pkg = %q", m.pkg)
+	}
+}
+
+func TestDepLockfileJudgesEveryCopy(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "package-lock.json", `{
+  "name": "x",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"version":"1.0.0"},
+    "node_modules/a": {"version":"0.5.0"},
+    "node_modules/b/node_modules/a": {"version":"2.0.0"}
+  }
+}`)
+	f := depFinding("trivy", "package-lock.json",
+		"Package: a\nInstalled Version: 1.0.0\nFixed Version: 2.0.0")
+	res, err := depOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictConfirmed {
+		t.Fatalf("verdict = %s, want confirmed (evidence: %s)", res.Verdict, res.Evidence)
+	}
+}
+
+func TestDepLockfileSameMajorFixedVersion(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "package-lock.json", `{
+  "name": "x",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"version":"1.0.0"},
+    "node_modules/a": {"version":"2.0.0"},
+    "node_modules/b/node_modules/a": {"version":"1.1.12"}
+  }
+}`)
+	f := depFinding("trivy", "package-lock.json",
+		"Package: a\nInstalled Version: 2.0.0\nFixed Version: 2.0.2")
+	f.Properties = map[string]string{"fixedVersions": "1.1.12, 2.0.2"}
+	res, err := depOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictConfirmed {
+		t.Fatalf("verdict = %s, want confirmed (evidence: %s)", res.Verdict, res.Evidence)
+	}
+
+	// only the 1.1.12 copy remains; 1.1.12 is fixed for its major line.
+	writeSource(t, dir, "package-lock.json", `{
+  "name": "x",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"version":"1.0.0"},
+    "node_modules/a": {"version":"1.1.12"}
+  }
+}`)
+	res, err = depOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictRefuted {
+		t.Fatalf("verdict = %s, want refuted (evidence: %s)", res.Verdict, res.Evidence)
+	}
+}
+
+func TestDepRequirementsNonExactPinInconclusive(t *testing.T) {
+	for _, line := range []string{
+		"requests>=1.0",
+		"requests~=1.0",
+		"requests[socks]==1.0",
+		"requests==1.0 ; python_version>'3'",
+		"Requests>=1.0",
+	} {
+		dir := t.TempDir()
+		writeSource(t, dir, "requirements.txt", line)
+		f := depFinding("trivy", "requirements.txt",
+			"Package: requests\nInstalled Version: 1.0\nFixed Version: 2.0")
+		res, err := depOracle{}.Prove(context.Background(), dir, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Verdict != VerdictInconclusive {
+			t.Fatalf("%q: verdict = %s, want inconclusive (evidence: %s)", line, res.Verdict, res.Evidence)
+		}
+	}
+}
+
+func TestDepGoSumPrefersGoModVersion(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "go.mod", "module example.com/app", "", "go 1.23", "", "require github.com/acme/mod v2.0.0")
+	writeSource(t, dir, "go.sum",
+		"github.com/acme/mod v0.9.0 h1:old=",
+		"github.com/acme/mod v0.9.0/go.mod h1:old=",
+		"github.com/acme/mod v2.0.0 h1:new=",
+		"github.com/acme/mod v2.0.0/go.mod h1:new=",
+	)
+	f := depFinding("trivy", "go.sum",
+		"Package: github.com/acme/mod\nInstalled Version: v0.9.0\nFixed Version: v2.0.0")
+	res, err := depOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictRefuted {
+		t.Fatalf("verdict = %s, want refuted (evidence: %s)", res.Verdict, res.Evidence)
+	}
+}
+
+func TestDepGoSumUsesHighestWhenNoGoMod(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "go.sum",
+		"github.com/acme/mod v0.9.0 h1:old=",
+		"github.com/acme/mod v2.0.0 h1:new=",
+	)
+	f := depFinding("trivy", "go.sum",
+		"Package: github.com/acme/mod\nInstalled Version: v0.9.0\nFixed Version: v2.0.0")
+	res, err := depOracle{}.Prove(context.Background(), dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictRefuted {
+		t.Fatalf("verdict = %s, want refuted (evidence: %s)", res.Verdict, res.Evidence)
 	}
 }
 

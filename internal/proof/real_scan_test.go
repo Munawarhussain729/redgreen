@@ -47,10 +47,10 @@ func TestDepOSVFindings(t *testing.T) {
 		installed, fixed, wantRange, wantFixed string
 		verdict                                Verdict
 	}{
-		{"1.9.16", "1.14.5,1.9.17", "1.9.16..1.9.16", "1.9.17", VerdictConfirmed},
-		{"1.14.4", "1.9.17,1.14.5", "1.14.4..1.14.4", "1.14.5", VerdictConfirmed},
+		{"1.9.16", "1.14.5,1.9.17", "0..1.9.16", "1.9.17", VerdictConfirmed},
+		{"1.14.4", "1.9.17,1.14.5", "0..1.14.4", "1.14.5", VerdictConfirmed},
 		{"1.9.10", "1.9.11", "", "", VerdictRefuted},
-		{"1.9.16", "", "1.9.16..1.9.16", "", VerdictConfirmed},
+		{"1.9.16", "", "0..1.9.16", "", VerdictConfirmed},
 	} {
 		dir := t.TempDir()
 		writeSource(t, dir, "package-lock.json", lock)

@@ -116,12 +116,50 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 	if meta.fixed == "" {
 		meta.fixed = nextFixed(f.Properties["fixedVersions"], meta.installed)
 	}
+	fixes := parseFixedVersions(f.Properties["fixedVersions"])
+	if meta.fixed != "" && !slices.Contains(fixes, meta.fixed) {
+		fixes = append(fixes, meta.fixed)
+	}
 	base := filepath.Base(f.Location.Path)
-	pinned, found := pinnedVersion(data, base, meta.pkg)
 	if base == "package-lock.json" {
-		pinned, found = pickCopy(packageLockVersions(data, meta.pkg), meta)
+		versions := packageLockVersions(data, meta.pkg)
+		if len(versions) == 0 {
+			res.Verdict = VerdictRefuted
+			res.Evidence = fmt.Sprintf("%s no longer pins %s", path, meta.pkg)
+			return res, nil
+		}
+		judged, ok := judgePackageLockCopies(versions, meta, fixes)
+		if !ok {
+			res.Verdict = VerdictInconclusive
+			res.Evidence = fmt.Sprintf("%s pins %s but no comparable version was found", path, meta.pkg)
+			return res, nil
+		}
+		if judged.vulnerable {
+			res.Verdict = VerdictConfirmed
+			res.Evidence = fmt.Sprintf("%s still pins %s at %s, below fixed %s",
+				path, meta.pkg, judged.version, judged.fixed)
+			res.Reproducer = depReproducer(path, meta.pkg, judged.version, judged.fixed, fixes)
+			return res, nil
+		}
+		res.Verdict = VerdictRefuted
+		res.Evidence = fmt.Sprintf("%s pins %s but all copies are at or above their fixed versions", path, meta.pkg)
+		return res, nil
+	}
+
+	pinned, found, present := manifestVersion(data, base, meta.pkg)
+	if base == "go.sum" {
+		if modData, err := readFile(dir, filepath.Join(filepath.Dir(path), "go.mod")); err == nil {
+			if v, ok := linePinnedVersion(strings.Split(string(modData), "\n"), meta.pkg); ok {
+				pinned, found, present = v, true, true
+			}
+		}
 	}
 	if !found {
+		if present {
+			res.Verdict = VerdictInconclusive
+			res.Evidence = fmt.Sprintf("%s mentions %s but does not pin an exact comparable version", path, meta.pkg)
+			return res, nil
+		}
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("%s no longer pins %s", path, meta.pkg)
 		return res, nil
@@ -148,7 +186,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s still pins %s at %s, below fixed %s",
 			path, meta.pkg, pinned, meta.fixed)
-		res.Reproducer = depReproducer(path, meta.pkg, pinned, meta.fixed)
+		res.Reproducer = depReproducer(path, meta.pkg, pinned, meta.fixed, fixes)
 		return res, nil
 	}
 
@@ -161,7 +199,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("%s still pins %s at %s, the flagged version",
 			path, meta.pkg, pinned)
-		res.Reproducer = depReproducer(path, meta.pkg, pinned, "")
+		res.Reproducer = depReproducer(path, meta.pkg, pinned, "", fixes)
 	default:
 		res.Verdict = VerdictInconclusive
 		res.Evidence = fmt.Sprintf("%s now pins %s at %s, not the flagged %s; no fixed version to check against",
@@ -174,8 +212,8 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 // that fixes the installed version: the lowest above it.
 func nextFixed(list, installed string) string {
 	best := ""
-	for _, v := range strings.Split(list, ",") {
-		if _, ok := parseVersion(v); !ok || cmpVersionStrings(v, installed) <= 0 {
+	for _, v := range parseFixedVersions(list) {
+		if cmpVersionStrings(v, installed) <= 0 {
 			continue
 		}
 		if best == "" || cmpVersionStrings(v, best) < 0 {
@@ -183,6 +221,142 @@ func nextFixed(list, installed string) string {
 		}
 	}
 	return best
+}
+
+func parseFixedVersions(list string) []string {
+	out := []string{}
+	for _, v := range strings.Split(list, ",") {
+		v = strings.TrimSpace(strings.TrimRight(v, ","))
+		if v == "" {
+			continue
+		}
+		if _, ok := parseVersion(v); !ok {
+			continue
+		}
+		out = append(out, v)
+	}
+	slices.SortFunc(out, cmpVersionStrings)
+	return out
+}
+
+type lockCopyVerdict struct {
+	version    string
+	fixed      string
+	vulnerable bool
+}
+
+func judgePackageLockCopies(versions []string, meta depMessage, fixedVersions []string) (lockCopyVerdict, bool) {
+	judged := false
+	var firstVuln *lockCopyVerdict
+	for _, v := range versions {
+		vv, ok := parseVersion(v)
+		if !ok {
+			continue
+		}
+		judged = true
+		fixed := fixedForVersion(v, meta.fixed, fixedVersions)
+		if fixed == "" {
+			if meta.installed != "" && sameVersion(v, meta.installed) {
+				c := lockCopyVerdict{version: v, vulnerable: true}
+				if firstVuln == nil {
+					firstVuln = &c
+				}
+				if meta.installed != "" && sameVersion(v, meta.installed) {
+					return c, true
+				}
+			}
+			continue
+		}
+		if _, ok := parseVersion(fixed); !ok {
+			continue
+		}
+		if lockCopyVulnerable(vv, v, fixed, fixedVersions) {
+			c := lockCopyVerdict{version: v, fixed: fixed, vulnerable: true}
+			if meta.installed != "" && sameVersion(v, meta.installed) {
+				return c, true
+			}
+			if firstVuln == nil {
+				copy := c
+				firstVuln = &copy
+			}
+		}
+	}
+	if !judged {
+		return lockCopyVerdict{}, false
+	}
+	if firstVuln != nil {
+		return *firstVuln, true
+	}
+	// report highest version for refuted evidence
+	return lockCopyVerdict{version: versions[len(versions)-1], fixed: meta.fixed, vulnerable: false}, true
+}
+
+func lockCopyVulnerable(vv []int, v, fixed string, fixedVersions []string) bool {
+	if fixed == "" {
+		return false
+	}
+	if cmpVersionStrings(v, fixed) >= 0 {
+		return false
+	}
+	// A copy is not vulnerable when a fixed version exists for the same
+	// release line and the copy is at/above that fix.
+	if len(vv) == 0 {
+		return cmpVersionStrings(v, fixed) < 0
+	}
+	for _, fv := range fixedVersions {
+		pv, ok := parseVersion(fv)
+		if !ok || !sameReleaseLine(vv, pv) {
+			continue
+		}
+		if cmpVersionStrings(v, fv) >= 0 {
+			return false
+		}
+	}
+	return cmpVersionStrings(v, fixed) < 0
+}
+
+func sameReleaseLine(v, f []int) bool {
+	if len(v) == 0 || len(f) == 0 {
+		return false
+	}
+	if v[0] != f[0] {
+		return false
+	}
+	// When both versions carry a minor component, treat major.minor as the
+	// release line (so 1.9.x and 1.14.x are distinct lines).
+	if len(v) > 1 && len(f) > 1 {
+		return v[1] == f[1]
+	}
+	return true
+}
+
+func fixedForVersion(v, fallback string, fixedVersions []string) string {
+	vv, ok := parseVersion(v)
+	if !ok || len(vv) == 0 {
+		return fallback
+	}
+	bestAbove := ""
+	bestAtOrBelow := ""
+	for _, fv := range fixedVersions {
+		pv, ok := parseVersion(fv)
+		if !ok || !sameReleaseLine(vv, pv) {
+			continue
+		}
+		if cmpVersionStrings(fv, v) > 0 {
+			if bestAbove == "" || cmpVersionStrings(fv, bestAbove) < 0 {
+				bestAbove = fv
+			}
+		} else if bestAtOrBelow == "" || cmpVersionStrings(fv, bestAtOrBelow) > 0 {
+			bestAtOrBelow = fv
+		}
+	}
+	if bestAbove != "" {
+		return bestAbove
+	}
+	if bestAtOrBelow != "" {
+		return bestAtOrBelow
+	}
+	return fallback
 }
 
 // packageLockVersions lists every copy of pkg in the lockfile, nested
@@ -210,38 +384,20 @@ func packageLockVersions(data []byte, pkg string) []string {
 	return out
 }
 
-// pickCopy chooses which copy to judge: the flagged version if any copy
-// still has it, else one still short of the fix, else the highest.
-func pickCopy(versions []string, meta depMessage) (string, bool) {
-	if len(versions) == 0 {
-		return "", false
-	}
-	for _, v := range versions {
-		if meta.installed != "" && sameVersion(v, meta.installed) {
-			return v, true
-		}
-	}
-	for _, v := range versions {
-		if meta.fixed != "" && cmpVersionStrings(v, meta.installed) > 0 && cmpVersionStrings(v, meta.fixed) < 0 {
-			return v, true
-		}
-	}
-	return versions[len(versions)-1], true
-}
-
 // depReproducer records the recipe the lock stage turns into a version
 // check: the lockfile, the package, and the affected range as lo..hi.
 // hi is the last vulnerable version when no fixed bound is available;
 // when a fixed version is known the reproducer carries it so the test
 // can stay red for every version below that fix.
-func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
+func depReproducer(path, pkg, pinned, fixed string, fixedVersions []string) *Reproducer {
 	lo := "0"
 	hi := pinned
 	// A lockfile can hold several release lines of one package, each with
-	// its own fix, so its range starts at the flagged version.
+	// its own fix, so a downgrade must stay red: start at 0 and rely on the
+	// fixed-version rule (including same-major fixed lines).
 	lockfile := filepath.Base(path) == "package-lock.json"
 	if lockfile {
-		lo = pinned
+		lo = "0"
 	} else if fixed != "" {
 		if prev, ok := prevVersion(fixed); ok && cmpVersionStrings(prev, pinned) >= 0 {
 			hi = prev
@@ -256,6 +412,9 @@ func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 			files["fixed"] = fixed
 		}
 	}
+	if lockfile && len(fixedVersions) > 0 {
+		files["fixedVersions"] = strings.Join(parseFixedVersions(strings.Join(fixedVersions, ",")), ",")
+	}
 	return &Reproducer{
 		Kind:    "dep-version",
 		Command: []string{"grep", "-nF", pkg, path},
@@ -268,19 +427,31 @@ func depReproducer(path, pkg, pinned, fixed string) *Reproducer {
 // lockfile. The parser is chosen by filename because each ecosystem's
 // format differs.
 func pinnedVersion(data []byte, base, pkg string) (string, bool) {
+	v, found, _ := manifestVersion(data, base, pkg)
+	return v, found
+}
+
+func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
 	switch base {
-	case "go.sum", "go.mod":
-		return linePinnedVersion(strings.Split(string(data), "\n"), pkg)
+	case "go.mod":
+		v, ok := linePinnedVersion(strings.Split(string(data), "\n"), pkg)
+		return v, ok, ok
+	case "go.sum":
+		v, ok := goSumVersion(data, pkg)
+		return v, ok, ok
 	case "requirements.txt":
 		return requirementsVersion(strings.Split(string(data), "\n"), pkg)
 	case "package.json":
-		return packageJSONVersion(data, pkg)
+		v, ok := packageJSONVersion(data, pkg)
+		return v, ok, ok
 	case "package-lock.json":
-		return packageLockVersion(data, pkg)
+		v, ok := packageLockVersion(data, pkg)
+		return v, ok, ok
 	case "Pipfile.lock":
-		return pipfileVersion(data, pkg)
+		v, ok := pipfileVersion(data, pkg)
+		return v, ok, ok
 	}
-	return "", false
+	return "", false, false
 }
 
 // linePinnedVersion scans field-separated manifest lines (go.sum and
@@ -304,26 +475,108 @@ func linePinnedVersion(lines []string, pkg string) (string, bool) {
 	return "", false
 }
 
-// requirementsVersion finds "name==version" lines; pip names compare
-// case-insensitively with - and _ folded together.
-func requirementsVersion(lines []string, pkg string) (string, bool) {
+func goSumVersion(data []byte, pkg string) (string, bool) {
+	best := ""
+	for _, ln := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(ln)
+		for i, field := range fields {
+			if field != pkg && !strings.HasSuffix(field, "/"+pkg) {
+				continue
+			}
+			for _, rest := range fields[i+1:] {
+				v := strings.TrimSuffix(rest, "/go.mod")
+				if !depVersionish.MatchString(v) {
+					continue
+				}
+				if best == "" || cmpVersionStrings(v, best) > 0 {
+					best = v
+				}
+			}
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	return best, true
+}
+
+// requirementsVersion finds an exact "name==version" pin; pip names compare
+// case-insensitively with - and _ folded together. If the package is present
+// with another specifier, it reports presence without an exact pin.
+func requirementsVersion(lines []string, pkg string) (string, bool, bool) {
 	want := normalizePkgName(pkg)
+	present := false
 	for _, ln := range lines {
-		ln = strings.TrimSpace(ln)
-		name, ver, ok := strings.Cut(ln, "==")
+		raw := strings.TrimSpace(ln)
+		if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "-") {
+			continue
+		}
+		name, rest, op, hasExtras, hasMarker, ok := splitRequirement(raw)
 		if !ok {
 			continue
 		}
-		if normalizePkgName(strings.TrimSpace(name)) != want {
+		if normalizePkgName(name) != want {
 			continue
 		}
-		vf := strings.Fields(ver)
-		if len(vf) == 0 {
+		present = true
+		if op != "==" || hasExtras || hasMarker {
 			continue
 		}
-		return strings.TrimRight(vf[0], "\\"), true
+		v := strings.TrimSpace(rest)
+		v = strings.TrimSpace(strings.SplitN(v, ",", 2)[0])
+		v = strings.TrimRight(v, "\\")
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		return v, true, true
 	}
-	return "", false
+	return "", false, present
+}
+
+func splitRequirement(line string) (name, rest, op string, hasExtras, hasMarker, ok bool) {
+	// strip inline comment
+	if i := strings.Index(line, " #"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if strings.Contains(line, ";") {
+		hasMarker = true
+		line = strings.TrimSpace(strings.SplitN(line, ";", 2)[0])
+	}
+	ops := []string{"===", "==", "~=", "!=", "<=", ">=", "<", ">"}
+	best := -1
+	for _, cand := range ops {
+		i := strings.Index(line, cand)
+		if i < 0 {
+			continue
+		}
+		if best < 0 || i < best || (i == best && len(cand) > len(op)) {
+			best = i
+			op = cand
+		}
+	}
+	if best < 0 {
+		return "", "", "", false, hasMarker, false
+	}
+	name = strings.TrimSpace(line[:best])
+	rest = line[best+len(op):]
+	if strings.Contains(name, "[") {
+		hasExtras = true
+	}
+	name = stripRequirementName(name)
+	if name == "" {
+		return "", "", "", hasExtras, hasMarker, false
+	}
+	return name, rest, op, hasExtras, hasMarker, true
+}
+
+func stripRequirementName(name string) string {
+	name = strings.TrimSpace(name)
+	if i := strings.IndexAny(name, "["); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.TrimSpace(name)
+	return name
 }
 
 var pkgNameNormalize = strings.NewReplacer("_", "-", ".", "-")
