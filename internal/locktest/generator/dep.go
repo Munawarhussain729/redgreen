@@ -101,7 +101,6 @@ function sameline(v, fv,   av, af) {
 }
 function vulnerable(v,   m, i, fv, has_line) {
   if (fixed == "") return (cmp(v, lo) >= 0 && cmp(v, hi) <= 0)
-  if (cmp(v, fixed) >= 0) return 0
   has_line = 0
   for (i = 1; i <= nfix; i++) {
     fv = fixes[i]
@@ -169,17 +168,18 @@ function cmp(a, b,   ai, bi, n, i, x, y) {
 BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg); best = "" }
 base == "requirements.txt" {
   line = $0
-  sub(/#.*/, "", line); line = trim(line)
-  if (line == "" || line ~ /^-/) next
-  if (!match(line, /==/)) next
-  name = substr(line, 1, RSTART - 1)
-  rest = substr(line, RSTART + RLENGTH)
-  sub(/[;\[].*$/, "", name)
-  gsub(/[ \t]/, "", rest)
+  sub(/(^|[ \t])#.*/, "", line); sub(/;.*/, "", line); line = trim(line)
+  if (line == "" || line ~ /^-/ || !match(line, /^[A-Za-z0-9._-]+/)) next
+  name = substr(line, 1, RLENGTH)
+  rest = substr(line, RLENGTH + 1)
   if (normpkg(name) != want) next
-  v = ver(rest)
-  if (v != "") { print v; exit }
-  next
+  sub(/\[[^]]*\]/, "", rest)
+  # the pin or floor is the oldest version this line allows; without one
+  # any version may be installed
+  v = ""
+  if (match(rest, /(===|==|>=|~=|>)[ \t]*v?[0-9]/)) v = ver(substr(rest, RSTART))
+  print (v == "" ? "0" : v)
+  exit
 }
 base == "go.mod" || base == "go.sum" {
   n = split($0, f, /[ \t]+/)
@@ -190,6 +190,7 @@ base == "go.mod" || base == "go.sum" {
       sub(/\/go\.mod$/, "", v)
       if (v ~ /^v?[0-9]/) {
         vv = ver(v)
+        if (vv != "" && base == "go.mod") { best = vv; exit }
         if (vv != "" && (best == "" || cmp(vv, best) > 0)) best = vv
       }
     }
