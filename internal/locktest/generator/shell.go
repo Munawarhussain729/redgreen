@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -147,16 +148,51 @@ func allowedMatches(dir, path, pattern string, rank int) int {
 	return max(n-rank, 0)
 }
 
+// skippedDirs are left out when looking for a renamed file's content.
+const skippedDirs = "--exclude-dir=.git --exclude-dir=.redgreen --exclude-dir=node_modules"
+
+// matchesElsewhere counts the lines outside path that already match
+// pattern, with the same grep the script runs.
+func matchesElsewhere(dir, path, pattern string) int {
+	data, err := os.ReadFile(filepath.Join(dir, path))
+	if err != nil {
+		return 0
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return 0
+	}
+	args := append([]string{"-rhEI"}, strings.Fields(skippedDirs)...)
+	cmd := exec.Command("grep", append(args, "--", pattern, ".")...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, _ := cmd.Output() // grep exits 1 when nothing matches
+	here := 0
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if re.MatchString(line) {
+			here++
+		}
+	}
+	return max(strings.Count(string(out), "\n")-here, 0)
+}
+
 // presentScript exits non-zero while more than allowed lines of path match
 // pattern. It counts over the whole file, so lines added or moved around
-// the flagged one do not turn it green.
-func presentScript(id, kind, path, pattern string, allowed int, cmd []string, found string) string {
+// the flagged one do not turn it green. When the file is gone it may have
+// been renamed, so matches beyond the elsewhere already there keep it red.
+func presentScript(id, kind, path, pattern string, allowed, elsewhere int, cmd []string, found string) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString(header(id, kind, cmd))
 	fmt.Fprintf(&b, "file=%s\n", shellQuote(path))
 	fmt.Fprintf(&b, "pattern=%s\n", shellQuote(pattern))
 	b.WriteString(`if [ ! -f "$file" ]; then
+  count=$(($(LC_ALL=C grep -rhEI ` + skippedDirs + ` -- "$pattern" . 2>/dev/null | wc -l)))
+`)
+	fmt.Fprintf(&b, "  if [ \"$count\" -gt %d ]; then\n", allowed+elsewhere)
+	fmt.Fprintf(&b, "    echo %s >&2\n", shellQuote("file moved, "+found))
+	b.WriteString(`    exit 1
+  fi
   echo fixed
   exit 0
 fi

@@ -3,6 +3,7 @@ package generator
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -125,6 +126,103 @@ func TestDeterministic(t *testing.T) {
 	}
 	if string(a.Content) != string(b.Content) || a.Path != b.Path {
 		t.Fatalf("output not deterministic:\n%s\n---\n%s", a.Content, b.Content)
+	}
+}
+
+func TestDepVersionStaysRedBelowFixed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fixed string
+		cases []struct {
+			name    string
+			content string
+			red     bool
+		}
+	}{
+		{
+			name:  "fixed 2.0",
+			fixed: "2.0",
+			cases: []struct {
+				name    string
+				content string
+				red     bool
+			}{
+				{"vulnerable pinned", "requests==1.0\n", true},
+				{"partial upgrade below fixed", "requests==1.5\n", true},
+				{"fixed version", "requests==2.0\n", false},
+				{"above fixed", "requests==2.1\n", false},
+			},
+		},
+		{
+			name:  "fixed 2.5",
+			fixed: "2.5",
+			cases: []struct {
+				name    string
+				content string
+				red     bool
+			}{
+				{"patch below fixed", "requests==2.4.1\n", true},
+				{"fixed version", "requests==2.5\n", false},
+			},
+		},
+	} {
+		test, err := New().Generate(context.Background(), "", finding.Finding{ID: "f-1"}, proof.Result{
+			Reproducer: &proof.Reproducer{Kind: "dep-version", Files: map[string]string{
+				"path": "requirements.txt", "package": "requests", "range": "0..1.0", "fixed": tc.fixed,
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range tc.cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte(c.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "t.sh"), test.Content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "t.sh")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != c.red {
+				t.Fatalf("%s/%s: red=%t want %t: %s", tc.name, c.name, err != nil, c.red, out)
+			}
+		}
+	}
+}
+
+func TestDepVersionReadsExactPackage(t *testing.T) {
+	test, err := New().Generate(context.Background(), "", finding.Finding{ID: "f-2"}, proof.Result{
+		Reproducer: &proof.Reproducer{Kind: "dep-version", Files: map[string]string{
+			"path": "requirements.txt", "package": "flask", "range": "0..1.0", "fixed": "2.1",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		content string
+		red     bool
+	}{
+		{"vulnerable with similar package before", "flask-cors==4.0.1\nflask==1.0\n", true},
+		{"comment mentions package", "# flask is great\nflask-cors==4.0.1\nflask==1.0\n", true},
+		{"fixed with similar package in range", "flask-cors==1.5\nflask==2.5\n", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "t.sh"), test.Content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "t.sh")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != c.red {
+			t.Fatalf("%s: red=%t want %t: %s", c.name, err != nil, c.red, out)
+		}
 	}
 }
 

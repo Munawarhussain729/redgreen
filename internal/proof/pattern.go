@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
@@ -144,9 +146,10 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 	inFile := 0
 	var firstOut int // lowest line outside the region holding an anchor
 	for _, a := range anchors {
+		re := spacedPattern(a)
 		line := 0
 		for i, ln := range lines {
-			if !strings.Contains(ln, a) {
+			if !re.MatchString(ln) {
 				continue
 			}
 			// The same line can repeat in a file; a copy inside the
@@ -178,17 +181,20 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("flagged construct still present at %s:%d-%d",
 			path, f.Location.StartLine, end)
-		anchor, line := strongestAnchor(anchors, lines, f.Location.StartLine, end)
+		anchor, line := strongestAnchor(anchors, patternAnchors(f.Message), lines, f.Location.StartLine, end)
 		res.Reproducer = &Reproducer{
 			Kind:    "pattern",
-			Command: []string{"grep", "-nE", ereLiteral(anchor), path},
+			Command: []string{"grep", "-nE", spacedPattern(anchor).String(), path},
 			Files: map[string]string{
 				"path":    path,
-				"pattern": ereLiteral(anchor),
+				"pattern": spacedPattern(anchor).String(),
 				"line":    strconv.Itoa(line),
 			},
 			Expect: fmt.Sprintf("the flagged construct still appears at %s:%d", path, line),
 		}
+	case inFile == 0 && fromSnippet && spansLines(anchors, lines):
+		res.Verdict = VerdictInconclusive
+		res.Evidence = fmt.Sprintf("the flagged code is now split across lines in %s", path)
 	case inFile == 0 && fromSnippet:
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("the flagged code no longer appears in %s", path)
@@ -219,22 +225,76 @@ func snippetLines(snippet string) []string {
 	return out
 }
 
-// strongestAnchor picks the most distinctive anchor — the longest — and
-// the line it sits on, so the lock test checks one precise line.
-func strongestAnchor(anchors, lines []string, start, end int) (string, int) {
-	best, bestLine := "", start
+// definitionLine matches the header of a function or class, which
+// survives the fix of whatever is inside it.
+var definitionLine = regexp.MustCompile(`^(export\s+)?(async\s+)?(def|class|func|function)\b`)
+
+// strongestAnchor picks the anchor the lock test checks and the line it
+// sits on: one naming what the message flags, else one that is not a
+// definition header, and among equals the longest.
+func strongestAnchor(anchors, named, lines []string, start, end int) (string, int) {
+	score := func(a string) int {
+		for _, n := range named {
+			if strings.Contains(a, n) {
+				return 2
+			}
+		}
+		if definitionLine.MatchString(a) {
+			return 0
+		}
+		return 1
+	}
+	best, bestLine, bestScore := "", start, -1
 	for _, a := range anchors {
-		if len(a) <= len(best) {
+		s := score(a)
+		if s < bestScore || (s == bestScore && len(a) <= len(best)) {
 			continue
 		}
 		for i := start - 1; i < end && i < len(lines); i++ {
-			if strings.Contains(lines[i], a) {
-				best, bestLine = a, i+1
+			if spacedPattern(a).MatchString(lines[i]) {
+				best, bestLine, bestScore = a, i+1, s
 				break
 			}
 		}
 	}
 	return best, bestLine
+}
+
+// anchorTokens splits code into words and single symbols.
+var anchorTokens = regexp.MustCompile(`[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]`)
+
+// spacedPattern matches the anchor however a formatter spaces it. Words
+// that were separate stay separate. The result is POSIX ERE, so the
+// generated shell test can use it too.
+func spacedPattern(anchor string) *regexp.Regexp {
+	var b strings.Builder
+	prevWord := false
+	for i, tok := range anchorTokens.FindAllString(anchor, -1) {
+		r, _ := utf8.DecodeRuneInString(tok)
+		word := r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
+		switch {
+		case i == 0:
+		case word && prevWord:
+			b.WriteString("[[:space:]]+")
+		default:
+			b.WriteString("[[:space:]]*")
+		}
+		b.WriteString(ereLiteral(tok))
+		prevWord = word
+	}
+	return regexp.MustCompile(b.String())
+}
+
+// spansLines reports whether any anchor still matches once line breaks
+// count as spacing.
+func spansLines(anchors, lines []string) bool {
+	text := strings.Join(lines, "\n")
+	for _, a := range anchors {
+		if spacedPattern(a).MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 // ereLiteral escapes the POSIX-ERE metacharacters in s so the emitted

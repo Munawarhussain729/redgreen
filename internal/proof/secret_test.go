@@ -225,14 +225,14 @@ func TestLooksPlaceholder(t *testing.T) {
 		"CHANGEME123", "${API_KEY}", "$TOKEN", "<INSERT_KEY>",
 		"1234567890", "abcdefghij", "sample_secret_9", "FAKEFAKE9",
 	} {
-		if !looksPlaceholder(v) {
+		if !looksPlaceholder(v, false) {
 			t.Errorf("%q not flagged as placeholder", v)
 		}
 	}
 	for _, v := range []string{
 		"AKIAQZ5X6W7V8U9T0S1R", "k9Xv2mQ8pL4nT7wY3zB6cR1sF5hJ",
 	} {
-		if looksPlaceholder(v) {
+		if looksPlaceholder(v, false) {
 			t.Errorf("%q wrongly flagged as placeholder", v)
 		}
 	}
