@@ -47,7 +47,7 @@ func (depOracle) Supports(f finding.Finding) bool {
 var (
 	depPackageRe   = regexp.MustCompile(`(?m)^\s*Package:\s*(\S+)`)
 	depInstalledRe = regexp.MustCompile(`(?m)^\s*Installed Version:\s*(\S+)`)
-	depFixedRe     = regexp.MustCompile(`(?m)^\s*Fixed Version:\s*(\S+)`)
+	depFixedRe     = regexp.MustCompile(`(?m)^\s*Fixed Version:[ \t]*(\S.*)$`)
 	depOSVRe       = regexp.MustCompile(`^Package '(.+)@([^@']+)' is vulnerable`)
 	depVersionish  = regexp.MustCompile(`^v?[0-9]+[0-9A-Za-z.\-+]*$`)
 )
@@ -113,10 +113,14 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		res.Evidence = "the finding names no package"
 		return res, nil
 	}
-	if meta.fixed == "" {
-		meta.fixed = nextFixed(f.Properties["fixedVersions"], meta.installed)
+	// there is one fix per release line: osv-scanner lists them in a
+	// property, trivy in the message
+	list := f.Properties["fixedVersions"]
+	if list == "" {
+		list = meta.fixed
 	}
-	fixes := parseFixedVersions(f.Properties["fixedVersions"])
+	fixes := parseFixedVersions(list)
+	meta.fixed = installedFix(meta.installed, fixes)
 	if meta.fixed != "" && !slices.Contains(fixes, meta.fixed) {
 		fixes = append(fixes, meta.fixed)
 	}
@@ -206,6 +210,19 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 			path, meta.pkg, pinned, meta.installed)
 	}
 	return res, nil
+}
+
+// installedFix picks the fix that applies to the installed version: the
+// one on its own release line, else the next one up, else the highest.
+func installedFix(installed string, fixes []string) string {
+	if len(fixes) == 0 {
+		return ""
+	}
+	fallback := nextFixed(strings.Join(fixes, ","), installed)
+	if fallback == "" {
+		fallback = fixes[len(fixes)-1]
+	}
+	return fixedForVersion(installed, fallback, fixes)
 }
 
 // nextFixed picks, from the fixed versions of every release line, the one
