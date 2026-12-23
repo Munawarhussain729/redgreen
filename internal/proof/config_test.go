@@ -251,3 +251,18 @@ func TestConfigMissingFileRefuted(t *testing.T) {
 		t.Fatalf("verdict = %s want refuted (%s)", res.Verdict, res.Evidence)
 	}
 }
+
+func TestConfigMissingFileRefutedEvenWhenOtherDockerfileVulnerable(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "Dockerfile.prod", "FROM alpine:3.20", "USER root")
+	res, err := configOracle{}.Prove(context.Background(), dir, cfgFinding("checkov", "CKV_DOCKER_3", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != VerdictRefuted {
+		t.Fatalf("verdict = %s want refuted (%s)", res.Verdict, res.Evidence)
+	}
+	if res.Reproducer != nil {
+		t.Fatalf("unexpected reproducer: %+v", res.Reproducer)
+	}
+}

@@ -94,12 +94,6 @@ func (o configOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 	data, err := readFile(dir, path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if alt, ok := o.findRenamed(dir, f); ok {
-			res.Verdict = VerdictConfirmed
-			res.Evidence = fmt.Sprintf("%s no longer exists but %s still has the issue", path, alt.path)
-			res.Reproducer = configReproducer(alt.kind, f.Location.Path)
-			return res, nil
-		}
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("%s no longer exists", path)
 		return res, nil
@@ -121,56 +115,6 @@ func (o configOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 		res.Evidence = "config oracle does not support this rule"
 		return res, nil
 	}
-}
-
-type renamedHit struct {
-	path string
-	kind string
-}
-
-func (o configOracle) findRenamed(dir string, f finding.Finding) (renamedHit, bool) {
-	globs := []string{}
-	switch {
-	case isDockerfileUserRule(f), isDockerfileHealthcheckRule(f):
-		globs = []string{"Dockerfile", "Dockerfile.*"}
-	case isWorkflowPermRule(f):
-		globs = []string{".github/workflows/*.yml", ".github/workflows/*.yaml"}
-	default:
-		return renamedHit{}, false
-	}
-	orig := filepath.Clean(f.Location.Path)
-	seen := map[string]bool{}
-	for _, g := range globs {
-		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(g)))
-		for _, m := range matches {
-			rel, err := filepath.Rel(dir, m)
-			if err != nil {
-				continue
-			}
-			rel = filepath.ToSlash(rel)
-			if filepath.Clean(rel) == orig || seen[rel] {
-				continue
-			}
-			seen[rel] = true
-			data, err := readFile(dir, rel)
-			if err != nil {
-				continue
-			}
-			res := Result{FindingID: f.ID, Oracle: o.Name()}
-			switch {
-			case isDockerfileUserRule(f):
-				res = o.proveDockerfileUser(res, rel, string(data))
-			case isDockerfileHealthcheckRule(f):
-				res = o.proveDockerfileHealthcheck(res, rel, string(data))
-			case isWorkflowPermRule(f):
-				res = o.proveWorkflowPerms(res, rel, string(data))
-			}
-			if res.Verdict == VerdictConfirmed && res.Reproducer != nil {
-				return renamedHit{path: rel, kind: res.Reproducer.Files["kind"]}, true
-			}
-		}
-	}
-	return renamedHit{}, false
 }
 
 type dockerInstruction struct {

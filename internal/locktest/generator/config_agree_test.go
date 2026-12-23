@@ -165,3 +165,81 @@ func TestConfigAgreesWithOracle(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigGeneratorSkipsKnownOtherVulnerableFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine:3.20\nUSER root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile.prod"), []byte("FROM alpine:3.20\nUSER root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := finding.Finding{ID: "f-1", Tool: "checkov", RuleID: "CKV_DOCKER_3", Location: finding.Location{Path: "Dockerfile", StartLine: 1}}
+	res, err := proofResultForConfig(dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, err := New().Generate(context.Background(), dir, f, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "lock.sh")
+	if err := os.WriteFile(script, test.Content, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "Dockerfile")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("expected green after deleting flagged file, got red: %v\n%s", err, out)
+	}
+}
+
+func proofResultForConfig(dir string, f finding.Finding) (proof.Result, error) {
+	for _, o := range proof.Oracles() {
+		if o.Name() == "config" {
+			return o.Prove(context.Background(), dir, f)
+		}
+	}
+	return proof.Result{}, os.ErrNotExist
+}
+
+func TestConfigGeneratorStaysRedForVariableOrEmptyUser(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine:3.20\nUSER root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := finding.Finding{ID: "f-2", Tool: "checkov", RuleID: "CKV_DOCKER_3", Location: finding.Location{Path: "Dockerfile", StartLine: 1}}
+	res, err := proofResultForConfig(dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test, err := New().Generate(context.Background(), dir, f, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		content string
+	}{
+		{"variable user", "FROM alpine:3.20\nUSER $APP_USER\n"},
+		{"empty user", "FROM alpine:3.20\nUSER \n"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		script := filepath.Join(dir, "lock.sh")
+		if err := os.WriteFile(script, test.Content, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%s: expected red, got green: %s", c.name, out)
+		}
+	}
+}
