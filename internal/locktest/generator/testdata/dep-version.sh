@@ -6,7 +6,11 @@ pkg='golang.org/x/text'
 lo='0.3.0'
 hi='0.3.5'
 fixed=''
-ver=$(awk -v pkg="$pkg" -v file="$file" '
+ver_file="$file"
+if [ "$(basename -- "$file")" = "go.sum" ] && [ -f "$(dirname -- "$file")/go.mod" ]; then
+  ver_file="$(dirname -- "$file")/go.mod"
+fi
+ver=$(awk -v pkg="$pkg" -v file="$ver_file" '
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function lower(s) { return tolower(s) }
 function normpkg(s, t) { t = lower(trim(s)); gsub(/[\._-]+/, "-", t); return t }
@@ -16,7 +20,18 @@ function ver(s, t) {
   if (match(t, /[0-9]+(\.[0-9]+)*[0-9A-Za-z.\-+]*/)) return substr(t, RSTART, RLENGTH)
   return ""
 }
-BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg) }
+function cmp(a, b,   ai, bi, n, i, x, y) {
+  n = split(a, ai, "."); split(b, bi, ".");
+  if (length(ai) > n) n = length(ai);
+  if (length(bi) > n) n = length(bi);
+  for (i = 1; i <= n; i++) {
+    x = ai[i] + 0; y = bi[i] + 0;
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  return 0;
+}
+BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg); best = "" }
 base == "requirements.txt" {
   line = $0
   sub(/#.*/, "", line); line = trim(line)
@@ -38,7 +53,10 @@ base == "go.mod" || base == "go.sum" {
     for (j = i + 1; j <= n; j++) {
       v = f[j]
       sub(/\/go\.mod$/, "", v)
-      if (v ~ /^v?[0-9]/) { print ver(v); exit }
+      if (v ~ /^v?[0-9]/) {
+        vv = ver(v)
+        if (vv != "" && (best == "" || cmp(vv, best) > 0)) best = vv
+      }
     }
   }
   next
@@ -74,7 +92,8 @@ base == "package.json" {
   }
   next
 }
-' "$file" || true)
+END { if (best != "") print best }
+' "$ver_file" || true)
 if [ -z "$ver" ]; then
   echo fixed
   exit 0
