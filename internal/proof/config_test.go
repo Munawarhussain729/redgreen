@@ -112,7 +112,11 @@ func TestConfigDockerfileUser(t *testing.T) {
 				if res.Verdict != tt.verdict {
 					t.Fatalf("rule %s verdict = %s want %s (evidence: %s)", rule.rule, res.Verdict, tt.verdict, res.Evidence)
 				}
-				if res.Reproducer != nil {
+				if tt.verdict == VerdictConfirmed {
+					if res.Reproducer == nil || res.Reproducer.Kind != "config" {
+						t.Fatalf("rule %s missing config reproducer: %+v", rule.rule, res.Reproducer)
+					}
+				} else if res.Reproducer != nil {
 					t.Fatalf("unexpected reproducer")
 				}
 			}
@@ -162,6 +166,13 @@ func TestConfigDockerfileHealthcheck(t *testing.T) {
 				}
 				if res.Verdict != tt.verdict {
 					t.Fatalf("rule %s verdict = %s want %s (evidence: %s)", rule.rule, res.Verdict, tt.verdict, res.Evidence)
+				}
+				if tt.verdict == VerdictConfirmed {
+					if res.Reproducer == nil || res.Reproducer.Kind != "config" {
+						t.Fatalf("rule %s missing config reproducer: %+v", rule.rule, res.Reproducer)
+					}
+				} else if res.Reproducer != nil {
+					t.Fatalf("unexpected reproducer")
 				}
 			}
 		})
@@ -218,6 +229,13 @@ func TestConfigWorkflowPermissions(t *testing.T) {
 			}
 			if res.Verdict != tt.verdict {
 				t.Fatalf("verdict = %s want %s (evidence: %s)", res.Verdict, tt.verdict, res.Evidence)
+			}
+			if tt.verdict == VerdictConfirmed {
+				if res.Reproducer == nil || res.Reproducer.Kind != "config" {
+					t.Fatalf("missing config reproducer: %+v", res.Reproducer)
+				}
+			} else if res.Reproducer != nil {
+				t.Fatalf("unexpected reproducer")
 			}
 		})
 	}
