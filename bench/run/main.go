@@ -14,9 +14,7 @@ import (
 
 type Answers struct {
 	App   string `json:"app"`
-	Items []Item `json:"item,omitempty"`
-	// actual field is "items"
-	Entries []Item `json:"items"`
+	Items []Item `json:"items"`
 }
 
 type Item struct {
@@ -26,13 +24,6 @@ type Item struct {
 	Line       int    `json:"line,omitempty"`
 	Package    string `json:"package,omitempty"`
 	Vulnerable bool   `json:"vulnerable"`
-}
-
-func (a *Answers) allItems() []Item {
-	if len(a.Entries) > 0 {
-		return a.Entries
-	}
-	return a.Items
 }
 
 type Finding struct {
@@ -227,7 +218,11 @@ func runApp(root, bin, appDir string) (AppReport, error) {
 	if err != nil {
 		return AppReport{}, err
 	}
-	defer os.RemoveAll(filepath.Dir(work))
+	if os.Getenv("BENCH_KEEP") != "" {
+		fmt.Fprintln(os.Stderr, appName, "kept in", work)
+	} else {
+		defer os.RemoveAll(filepath.Dir(work))
+	}
 
 	scanSeconds, err := runScan(bin, work)
 	if err != nil {
@@ -267,7 +262,7 @@ func runApp(root, bin, appDir string) (AppReport, error) {
 		return AppReport{}, fmt.Errorf("read verify status: %w", err)
 	}
 
-	rep := ScoreApp(appName, ans.allItems(), scanFindings, proofs, lockStates, verifyStates, scanSeconds)
+	rep := ScoreApp(appName, ans.Items, scanFindings, proofs, lockStates, verifyStates, scanSeconds)
 	return rep, nil
 }
 

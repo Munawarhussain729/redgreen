@@ -19,6 +19,8 @@ type ScoredItem struct {
 func normPath(p string) string {
 	p = strings.TrimPrefix(p, "file://")
 	p = strings.TrimPrefix(p, "/src/")
+	// checkov reports its container mount without the leading slash
+	p = strings.TrimPrefix(p, "src/")
 	p = strings.TrimPrefix(p, "./")
 	return p
 }
@@ -228,6 +230,7 @@ func ScoreApp(app string, items []Item, findings []Finding, proofs []ProofRecord
 			rep.TotalTraps++
 			if matchedCount > 0 {
 				rep.TrapsFlagged++
+				rep.Wrong = append(rep.Wrong, fmt.Sprintf("%s: trap flagged by scan (%s:%d, %s)", it.ID, it.File, it.Line, matched[it.ID][0].RuleID))
 			}
 			if confirmed {
 				rep.TrapsConfirmed++
