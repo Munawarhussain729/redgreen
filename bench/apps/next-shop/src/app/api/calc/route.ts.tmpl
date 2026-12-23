@@ -1,0 +1,5 @@
+export async function POST(req: Request) {
+  const { expression } = await req.json();
+  const result = eval(expression);
+  return Response.json({ result });
+}

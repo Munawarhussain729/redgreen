@@ -1,0 +1,41 @@
+const express = require("express");
+const { exec, execFile } = require("child_process");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const jwt = require("jsonwebtoken");
+const settings = require("./settings");
+
+const app = express();
+const base = path.join(__dirname, "files");
+
+app.get("/ping", (req, res) => {
+  execFile("ping", ["-c", "1", "localhost"], (err, out) => res.send(out));
+});
+
+app.get("/lookup", (req, res) => {
+  execFile("nslookup", ["example.com"], (err, out) => res.send(out));
+});
+
+app.get("/file", (req, res) => {
+  res.send(fs.readFileSync(path.join(base, "readme.txt"), "utf8"));
+});
+
+app.get("/hash", (req, res) => {
+  res.send(crypto.createHash("sha256").update(req.query.password).digest("hex"));
+});
+
+app.get("/etag", (req, res) => {
+  res.send(crypto.createHash("sha256").update("static").digest("hex"));
+});
+
+app.get("/me", (req, res) => {
+  const claims = jwt.verify(req.headers.authorization, settings.secret, { algorithms: ["HS256"] });
+  res.json(claims);
+});
+
+app.get("/hello", (req, res) => {
+  res.json({ hello: String(req.query.name) });
+});
+
+app.listen(settings.port);

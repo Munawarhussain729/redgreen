@@ -1,0 +1,4 @@
+export async function POST(req: Request) {
+  const { a, b } = await req.json();
+  return Response.json({ result: Number(a) + Number(b) });
+}

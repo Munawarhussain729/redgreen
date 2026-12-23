@@ -1,0 +1,15 @@
+{
+  "app": "express-api",
+  "items": [
+    {"id": "db-password", "class": "secret", "file": "settings.js", "line": 3, "vulnerable": true},
+    {"id": "command-injection", "class": "injection", "file": "server.js", "line": 13, "vulnerable": true},
+    {"id": "execfile-fixed-args", "class": "injection", "file": "server.js", "line": 17, "vulnerable": false},
+    {"id": "path-traversal", "class": "path", "file": "server.js", "line": 21, "vulnerable": true},
+    {"id": "md5-password", "class": "crypto", "file": "server.js", "line": 25, "vulnerable": true},
+    {"id": "sha256-etag", "class": "crypto", "file": "server.js", "line": 29, "vulnerable": false},
+    {"id": "jwt-decode", "class": "auth", "file": "server.js", "line": 33, "vulnerable": true},
+    {"id": "reflected-xss", "class": "xss", "file": "server.js", "line": 38, "vulnerable": true},
+    {"id": "minimist", "class": "dependency", "file": "package-lock.json", "package": "minimist", "vulnerable": true},
+    {"id": "jsonwebtoken", "class": "dependency", "file": "package-lock.json", "package": "jsonwebtoken", "vulnerable": true}
+  ]
+}

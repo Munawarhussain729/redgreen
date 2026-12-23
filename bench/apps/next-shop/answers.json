@@ -1,0 +1,14 @@
+{
+  "app": "next-shop",
+  "items": [
+    {"id": "aws-key", "class": "secret", "file": "lib/config.ts", "line": 3, "vulnerable": true},
+    {"id": "github-token", "class": "secret", "file": "lib/config.ts", "line": 4, "vulnerable": true},
+    {"id": "example-key", "class": "secret", "file": "lib/docs.ts", "line": 2, "vulnerable": false},
+    {"id": "sql-concat", "class": "injection", "file": "app/api/search/route.ts", "line": 5, "vulnerable": true},
+    {"id": "sql-parameterised", "class": "injection", "file": "app/api/products/route.ts", "line": 5, "vulnerable": false},
+    {"id": "eval-body", "class": "injection", "file": "app/api/calc/route.ts", "line": 3, "vulnerable": true},
+    {"id": "delete-without-auth", "class": "auth", "file": "app/api/orders/[id]/route.ts", "line": 3, "vulnerable": true},
+    {"id": "lodash", "class": "dependency", "file": "package-lock.json", "package": "lodash", "vulnerable": true},
+    {"id": "ms", "class": "dependency", "file": "package-lock.json", "package": "ms", "vulnerable": false}
+  ]
+}
