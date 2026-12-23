@@ -181,7 +181,7 @@ func (o patternOracle) Prove(ctx context.Context, dir string, f finding.Finding)
 		res.Verdict = VerdictConfirmed
 		res.Evidence = fmt.Sprintf("flagged construct still present at %s:%d-%d",
 			path, f.Location.StartLine, end)
-		anchor, line := strongestAnchor(anchors, lines, f.Location.StartLine, end)
+		anchor, line := strongestAnchor(anchors, patternAnchors(f.Message), lines, f.Location.StartLine, end)
 		res.Reproducer = &Reproducer{
 			Kind:    "pattern",
 			Command: []string{"grep", "-nE", spacedPattern(anchor).String(), path},
@@ -225,17 +225,34 @@ func snippetLines(snippet string) []string {
 	return out
 }
 
-// strongestAnchor picks the most distinctive anchor — the longest — and
-// the line it sits on, so the lock test checks one precise line.
-func strongestAnchor(anchors, lines []string, start, end int) (string, int) {
-	best, bestLine := "", start
+// definitionLine matches the header of a function or class, which
+// survives the fix of whatever is inside it.
+var definitionLine = regexp.MustCompile(`^(export\s+)?(async\s+)?(def|class|func|function)\b`)
+
+// strongestAnchor picks the anchor the lock test checks and the line it
+// sits on: one naming what the message flags, else one that is not a
+// definition header, and among equals the longest.
+func strongestAnchor(anchors, named, lines []string, start, end int) (string, int) {
+	score := func(a string) int {
+		for _, n := range named {
+			if strings.Contains(a, n) {
+				return 2
+			}
+		}
+		if definitionLine.MatchString(a) {
+			return 0
+		}
+		return 1
+	}
+	best, bestLine, bestScore := "", start, -1
 	for _, a := range anchors {
-		if len(a) <= len(best) {
+		s := score(a)
+		if s < bestScore || (s == bestScore && len(a) <= len(best)) {
 			continue
 		}
 		for i := start - 1; i < end && i < len(lines); i++ {
 			if spacedPattern(a).MatchString(lines[i]) {
-				best, bestLine = a, i+1
+				best, bestLine, bestScore = a, i+1, s
 				break
 			}
 		}
