@@ -98,13 +98,16 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 		return res, nil
 	}
 	region := regionSlice(lines, f.Location.StartLine, f.Location.EndLine)
+	ruleRe := secretRulePatterns[f.RuleID]
 	if region == nil {
+		if n := secretLine(lines, ruleRe); n > 0 {
+			return movedSecret(res, path, f.Location.StartLine, n), nil
+		}
 		res.Verdict = VerdictRefuted
 		res.Evidence = fmt.Sprintf("%s:%d is past the end of the file", path, f.Location.StartLine)
 		return res, nil
 	}
 
-	ruleRe := secretRulePatterns[f.RuleID]
 	var cands []secretCandidate
 	if ruleRe != nil {
 		for i, ln := range region {
@@ -121,6 +124,9 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 				res.Evidence = fmt.Sprintf("no %s-shaped value at %s:%d, but a credential-looking value remains",
 					f.RuleID, path, f.Location.StartLine)
 				return res, nil
+			}
+			if n := secretLine(lines, ruleRe); n > 0 {
+				return movedSecret(res, path, f.Location.StartLine, n), nil
 			}
 			res.Verdict = VerdictRefuted
 			res.Evidence = fmt.Sprintf("no %s-shaped value remains at %s:%d", f.RuleID, path, f.Location.StartLine)
@@ -188,6 +194,33 @@ func (o secretOracle) Prove(ctx context.Context, dir string, f finding.Finding) 
 	return res, nil
 }
 
+// secretLine returns the first line of the file holding a live value of
+// the rule's shape, or of any credential shape when the rule has none.
+// Scan line numbers go stale as soon as the file is edited, so a finding
+// is only refuted when this returns 0.
+func secretLine(lines []string, ruleRe *regexp.Regexp) int {
+	for i, ln := range lines {
+		var cands []secretCandidate
+		if ruleRe == nil {
+			cands = genericSecretCandidates([]string{ln}, i+1)
+		} else {
+			for _, m := range ruleRe.FindAllString(ln, -1) {
+				cands = append(cands, secretCandidate{value: m, floor: secretRuleEntropy})
+			}
+		}
+		if hasLiveCandidate(cands) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func movedSecret(res Result, path string, from, to int) Result {
+	res.Verdict = VerdictInconclusive
+	res.Evidence = fmt.Sprintf("moved: nothing at %s:%d, but line %d holds a credential-looking value", path, from, to)
+	return res
+}
+
 // reproducerPattern builds the regex the lock test greps the flagged
 // line with. It must match the value the oracle actually confirmed, so
 // for rules with no fixed shape the class and the length window come
@@ -205,7 +238,7 @@ func reproducerPattern(c secretCandidate, ruleRe *regexp.Regexp) string {
 	if !tokenCharset(c.value) {
 		// dots and parens split runs deliberately: code that replaces the
 		// value (os.environ.get(...) and friends) must not re-match
-		class = `[^\s"'.(]`
+		class = `[^[:space:]"'.(]`
 	}
 	n := fmt.Sprintf("{%d,%d}", lo, hi)
 	if c.assigned {
