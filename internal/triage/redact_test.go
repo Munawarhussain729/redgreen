@@ -97,3 +97,16 @@ func TestRedactEmpty(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRedactMultilineAndQuotedSecrets(t *testing.T) {
+	privateKey := "-----BEGIN RSA PRIVATE KEY-----\nMIIBogIBAAJBAL1234567890\n-----END RSA PRIVATE KEY-----"
+	got := Redact("key=" + privateKey)
+	if strings.Contains(got, "MIIBogIBAAJBAL1234567890") || strings.Contains(got, "BEGIN RSA PRIVATE KEY") {
+		t.Fatalf("private key leaked: %q", got)
+	}
+
+	got = Redact(`password = "hunter2secret"`)
+	if strings.Contains(got, "hunter2secret") {
+		t.Fatalf("quoted secret leaked: %q", got)
+	}
+}

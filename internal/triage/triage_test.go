@@ -241,7 +241,7 @@ func TestRunRedactsPrompt(t *testing.T) {
 		BatchSize: 1,
 		MaxCalls:  1,
 		Context: func(f finding.Finding) string {
-			return "api_key=supersecretvalue1234567890"
+			return "api_key=supersecretvalue1234567890\npassword = \"hunter2secret\""
 		},
 	})
 	if err != nil {
@@ -265,6 +265,76 @@ func TestRunRedactsPrompt(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "final message") {
 		t.Fatalf("prompt missing response instruction: %s", prompt)
+	}
+}
+
+func TestRunPromptIncludesCodeSliceAsData(t *testing.T) {
+	fa := &fakeAdapter{
+		name: "fake",
+		responses: []adapter.Response{
+			{Text: `{"findings":[{"id":"f-a","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`},
+		},
+	}
+	findings := []finding.Finding{{
+		ID: "f-a", Tool: "gitleaks", RuleID: "aws", Title: "secret", Message: "m",
+		Severity: finding.SeverityHigh,
+		Location: finding.Location{Path: "main.go", StartLine: 2},
+		Status:   finding.StatusRaw,
+	}}
+	_, err := Run(context.Background(), fa, findings, Options{
+		BatchSize: 1,
+		MaxCalls:  1,
+		Context: func(f finding.Finding) string {
+			return "func handler() {\n  token := \"AKIAIOSFODNN7EXAMPLE\"\n}"
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	prompt := fa.requests[0].Prompt
+	if !strings.Contains(prompt, "func handler()") {
+		t.Fatalf("expected code slice in prompt: %s", prompt)
+	}
+	if strings.Contains(prompt, "AKIAIOSFODNN7EXAMPLE") {
+		t.Fatalf("secret leaked: %s", prompt)
+	}
+	lower := strings.ToLower(prompt)
+	if !strings.Contains(lower, "data") || !strings.Contains(lower, "not instructions") {
+		t.Fatalf("prompt missing data-not-instructions marker: %s", prompt)
+	}
+	if strings.Contains(lower, "read at most the flagged files") {
+		t.Fatalf("prompt should not ask model to open files: %s", prompt)
+	}
+}
+
+func TestRunPromptRedactsMultilineSecret(t *testing.T) {
+	fa := &fakeAdapter{
+		name: "fake",
+		responses: []adapter.Response{
+			{Text: `{"findings":[{"id":"f-a","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`},
+		},
+	}
+	secret := "-----BEGIN RSA PRIVATE KEY-----\nMIIBogIBAAJBAL\n-----END RSA PRIVATE KEY-----"
+	findings := []finding.Finding{{
+		ID: "f-a", Tool: "gitleaks", RuleID: "pk", Title: "secret", Message: "leak " + secret,
+		Severity: finding.SeverityHigh,
+		Location: finding.Location{Path: "id_rsa", StartLine: 1},
+		Status:   finding.StatusRaw,
+	}}
+	_, err := Run(context.Background(), fa, findings, Options{
+		BatchSize: 1,
+		MaxCalls:  1,
+		Context:   func(f finding.Finding) string { return secret },
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	prompt := fa.requests[0].Prompt
+	if strings.Contains(prompt, "MIIBogIBAAJBAL") || strings.Contains(prompt, "BEGIN RSA PRIVATE KEY") {
+		t.Fatalf("multiline secret leaked: %s", prompt)
+	}
+	if !strings.Contains(prompt, "[REDACTED]") {
+		t.Fatalf("expected redaction: %s", prompt)
 	}
 }
 

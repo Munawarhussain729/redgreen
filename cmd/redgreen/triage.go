@@ -111,6 +111,9 @@ func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triag
 		BatchSize: batchSize,
 		MaxCalls:  maxCalls,
 		WorkDir:   dir,
+		Context: func(f finding.Finding) string {
+			return triage.SourceContext(dir, f)
+		},
 	})
 	if err != nil {
 		return nil, err
