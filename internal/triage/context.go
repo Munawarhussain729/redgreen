@@ -3,6 +3,7 @@ package triage
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +23,18 @@ const (
 // enclosing function for supported languages and falls back to a line window.
 // The returned text is untrusted project data and must be treated as data only.
 func SourceContext(projectDir string, f finding.Finding) string {
+	return SourceContextWithFindings(projectDir, f, nil)
+}
+
+// SourceContextWithFindings returns a redacted source slice for a finding.
+// It skips sensitive files and secret-class findings, redacts the full file
+// before slicing, and masks lines flagged by other secret findings in the same file.
+func SourceContextWithFindings(projectDir string, f finding.Finding, all []finding.Finding) string {
 	rel := strings.TrimSpace(f.Location.Path)
 	if rel == "" || projectDir == "" {
+		return ""
+	}
+	if isSensitivePath(rel) || isSecretFinding(f) {
 		return ""
 	}
 	path, ok := safeJoin(projectDir, rel)
@@ -34,10 +45,14 @@ func SourceContext(projectDir string, f finding.Finding) string {
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text = Redact(text)
+	lines := strings.Split(text, "\n")
 	if len(lines) == 0 {
 		return ""
 	}
+	maskSecretFindingLines(lines, rel, f, all)
+	maskHighEntropyLiterals(lines)
 	start := f.Location.StartLine
 	if start < 1 {
 		start = 1
@@ -52,11 +67,198 @@ func SourceContext(projectDir string, f finding.Finding) string {
 	}
 	s, e = clampRange(s, e, start, len(lines))
 	out := formatSlice(lines, s, e, path)
-	out = Redact(out)
 	if len(out) > maxContextBytes {
 		out = out[:maxContextBytes] + "\n...[truncated]"
 	}
 	return out
+}
+
+func isSensitivePath(rel string) bool {
+	base := strings.ToLower(filepath.Base(filepath.Clean(rel)))
+	switch base {
+	case "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass":
+		return true
+	}
+	switch {
+	case strings.HasPrefix(base, ".env"):
+		return true
+	case strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key"):
+		return true
+	case strings.Contains(base, "credential") || strings.Contains(base, "secret"):
+		if strings.HasSuffix(base, ".json") || strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".toml") || strings.HasSuffix(base, ".ini") || strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, ".env") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSecretFinding(f finding.Finding) bool {
+	tool := strings.ToLower(strings.TrimSpace(f.Tool))
+	rule := strings.ToLower(strings.TrimSpace(f.RuleID))
+	title := strings.ToLower(strings.TrimSpace(f.Title))
+	msg := strings.ToLower(strings.TrimSpace(f.Message))
+	if tool == "gitleaks" || strings.Contains(tool, "secret") {
+		return true
+	}
+	for _, s := range []string{rule, title, msg} {
+		if strings.Contains(s, "secret") || strings.Contains(s, "credential") || strings.Contains(s, "password") || strings.Contains(s, "private key") || strings.Contains(s, "token") || strings.Contains(s, "api key") {
+			return true
+		}
+	}
+	return false
+}
+
+func maskSecretFindingLines(lines []string, rel string, current finding.Finding, all []finding.Finding) {
+	if len(all) == 0 {
+		return
+	}
+	curPath := filepath.ToSlash(filepath.Clean(rel))
+	for _, other := range all {
+		if other.ID != "" && current.ID != "" && other.ID == current.ID {
+			continue
+		}
+		if !isSecretFinding(other) {
+			continue
+		}
+		otherPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(other.Location.Path)))
+		if otherPath == "" || otherPath != curPath {
+			continue
+		}
+		start := other.Location.StartLine
+		end := other.Location.EndLine
+		if start < 1 {
+			continue
+		}
+		if end < start {
+			end = start
+		}
+		for i := start; i <= end && i <= len(lines); i++ {
+			if strings.TrimSpace(lines[i-1]) != "" {
+				lines[i-1] = "[REDACTED]"
+			}
+		}
+	}
+}
+
+func maskHighEntropyLiterals(lines []string) {
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines[i] = maskLiteralsInLine(line)
+	}
+}
+
+func maskLiteralsInLine(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		q := line[i]
+		if q != '"' && q != '\'' && q != '`' {
+			b.WriteByte(q)
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(line) {
+			if line[j] == '\\' && j+1 < len(line) {
+				j += 2
+				continue
+			}
+			if line[j] == q {
+				j++
+				break
+			}
+			j++
+		}
+		literal := line[i:j]
+		content := literal
+		if len(literal) >= 2 && literal[0] == literal[len(literal)-1] {
+			content = literal[1 : len(literal)-1]
+		}
+		if shouldMaskLiteral(content) {
+			b.WriteByte(q)
+			b.WriteString(redacted)
+			if j > i+1 {
+				b.WriteByte(q)
+			}
+		} else {
+			b.WriteString(literal)
+		}
+		i = j
+	}
+	return b.String()
+}
+
+func shouldMaskLiteral(s string) bool {
+	if len(s) < 20 || looksLikeSQLOrMessage(s) {
+		return false
+	}
+	if len(s) >= 40 {
+		return true
+	}
+	classes := 0
+	var hasLower, hasUpper, hasDigit, hasSymbol bool
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		default:
+			hasSymbol = true
+		}
+	}
+	for _, v := range []bool{hasLower, hasUpper, hasDigit, hasSymbol} {
+		if v {
+			classes++
+		}
+	}
+	if classes >= 3 && len(s) >= 24 {
+		return true
+	}
+	if hasDigit && (hasUpper || hasSymbol) && len(s) >= 32 {
+		return true
+	}
+	return shannon(s) >= 4.0 && len(s) >= 20
+}
+
+func looksLikeSQLOrMessage(s string) bool {
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "select ") || strings.Contains(lower, "insert ") || strings.Contains(lower, "update ") || strings.Contains(lower, "delete ") || strings.Contains(lower, " from ") || strings.Contains(lower, " where ") {
+		return true
+	}
+	// Ordinary prose: several words, and no long word that looks random.
+	if strings.Count(s, " ") < 2 {
+		return false
+	}
+	for _, tok := range strings.Fields(s) {
+		if len(tok) >= 16 && shannon(tok) >= 3.5 {
+			return false
+		}
+	}
+	return true
+}
+
+func shannon(s string) float64 {
+	if s == "" {
+		return 0
+	}
+	freq := map[byte]int{}
+	for i := 0; i < len(s); i++ {
+		freq[s[i]]++
+	}
+	var ent float64
+	ln2 := 0.6931471805599453
+	n := float64(len(s))
+	for _, c := range freq {
+		p := float64(c) / n
+		ent -= p * math.Log2(p)
+	}
+	_ = ln2
+	return ent
 }
 
 func safeJoin(root, rel string) (string, bool) {

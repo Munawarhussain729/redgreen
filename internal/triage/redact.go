@@ -1,16 +1,20 @@
 package triage
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 var (
-	// Common secret-shaped tokens: long hex/base64-ish blobs, API key prefixes,
-	// and key=value pairs for secret-looking names.
-	secretValuePattern = regexp.MustCompile(`(?i)\b(?:api[_-]?key|token|secret|password|passwd|pwd|private[_-]?key|access[_-]?key|client[_-]?secret)\b\s*[:=]\s*("([^"\\]|\\.)*"|'([^'\\]|\\.)*'|` + "`" + `([^` + "`" + `\\]|\\.)*` + "`" + `|[^\s"'` + "`" + `]+)`)
-	longTokenPattern   = regexp.MustCompile(`\b(?:[A-Za-z0-9_\-]{32,})\b`)
-	awsKeyPattern      = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
-	ghTokenPattern     = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)
-	bearerPattern      = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-]+`)
-	privateKeyPattern  = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
+	secretWord             = `(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|client[_-]?secret|credential|credentials|stripe|db[_-]?password|connection[_-]?string|passphrase)`
+	secretAssignPattern    = regexp.MustCompile(`(?i)(\b[A-Za-z0-9_$.]*` + secretWord + `[A-Za-z0-9_$.]*\b\s*(?::=|[:=])\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|` + "`(?:[^`\\\\]|\\\\.)*`" + `|[^\s,;=][^\s,;]*)`)
+	secretQuotedKeyPattern = regexp.MustCompile(`(?i)("(?:[^"\\]|\\.)*` + secretWord + `(?:[^"\\]|\\.)*"\s*:\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,}\]"'=][^\s,}\]]*)`)
+	longTokenPattern       = regexp.MustCompile(`\b[A-Za-z0-9_\-]{32,}\b`)
+	awsKeyPattern          = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
+	ghTokenPattern         = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)
+	bearerPattern          = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-]+`)
+	privateKeyPattern      = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
+	urlCredPattern         = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^@\s/]+)(@)`)
 )
 
 const redacted = "[REDACTED]"
@@ -21,17 +25,32 @@ func Redact(s string) string {
 	if s == "" {
 		return s
 	}
-	out := privateKeyPattern.ReplaceAllString(s, redacted)
+	out := privateKeyPattern.ReplaceAllStringFunc(s, preserveLines)
+	out = urlCredPattern.ReplaceAllString(out, "${1}"+redacted+"${3}")
 	out = bearerPattern.ReplaceAllString(out, "Bearer "+redacted)
 	out = awsKeyPattern.ReplaceAllString(out, redacted)
 	out = ghTokenPattern.ReplaceAllString(out, redacted)
-	out = secretValuePattern.ReplaceAllStringFunc(out, func(m string) string {
-		loc := secretValuePattern.FindStringSubmatchIndex(m)
-		if len(loc) < 4 || loc[2] < 0 {
-			return redacted
+	out = secretQuotedKeyPattern.ReplaceAllStringFunc(out, func(m string) string {
+		loc := secretQuotedKeyPattern.FindStringSubmatchIndex(m)
+		if len(loc) < 6 {
+			return preserveLines(m)
 		}
-		// Replace just the value capture.
-		return m[:loc[2]-loc[0]] + redacted
+		valStart, valEnd := loc[len(loc)-2], loc[len(loc)-1]
+		if valStart < 0 || valEnd < 0 {
+			return preserveLines(m)
+		}
+		return m[:valStart-loc[0]] + redacted
+	})
+	out = secretAssignPattern.ReplaceAllStringFunc(out, func(m string) string {
+		loc := secretAssignPattern.FindStringSubmatchIndex(m)
+		if len(loc) < 4 {
+			return preserveLines(m)
+		}
+		valStart, valEnd := loc[len(loc)-2], loc[len(loc)-1]
+		if valStart < 0 || valEnd < 0 {
+			return preserveLines(m)
+		}
+		return m[:valStart-loc[0]] + redacted
 	})
 	out = longTokenPattern.ReplaceAllStringFunc(out, func(m string) string {
 		if looksLikeIdentifier(m) {
@@ -40,6 +59,19 @@ func Redact(s string) string {
 		return redacted
 	})
 	return out
+}
+
+func preserveLines(s string) string {
+	if !strings.Contains(s, "\n") {
+		return redacted
+	}
+	parts := strings.Split(s, "\n")
+	for i := range parts {
+		if strings.TrimSpace(parts[i]) != "" {
+			parts[i] = redacted
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func looksLikeIdentifier(s string) bool {

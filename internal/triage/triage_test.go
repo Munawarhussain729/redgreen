@@ -3,6 +3,8 @@ package triage
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -299,11 +301,14 @@ func TestRunPromptIncludesCodeSliceAsData(t *testing.T) {
 		t.Fatalf("secret leaked: %s", prompt)
 	}
 	lower := strings.ToLower(prompt)
-	if !strings.Contains(lower, "data") || !strings.Contains(lower, "not instructions") {
-		t.Fatalf("prompt missing data-not-instructions marker: %s", prompt)
+	if !strings.Contains(lower, "not instructions") || !strings.Contains(lower, "untrusted") {
+		t.Fatalf("prompt missing untrusted-data warning: %s", prompt)
 	}
-	if strings.Contains(lower, "read at most the flagged files") {
-		t.Fatalf("prompt should not ask model to open files: %s", prompt)
+	if !strings.Contains(lower, "read more nearby files only if") {
+		t.Fatalf("prompt should allow reading more files when needed: %s", prompt)
+	}
+	if strings.Contains(lower, "use only the data provided below") {
+		t.Fatalf("prompt should not forbid reading more files: %s", prompt)
 	}
 }
 
@@ -338,6 +343,41 @@ func TestRunPromptRedactsMultilineSecret(t *testing.T) {
 	}
 }
 
+func TestRunPromptRedactsSensitiveCases(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		leak  string
+	}{
+		{name: "dotenv", input: "DB_PASSWORD=value", leak: "value"},
+		{name: "js const", input: `const dbPassword = "value"`, leak: "value"},
+		{name: "json key", input: `"password": "value"`, leak: "value"},
+		{name: "url creds", input: "postgres://user:value@host/db", leak: "value"},
+		{name: "unterminated pem", input: "-----BEGIN RSA PRIVATE KEY-----\nMIIBogIBAAJBAL1234567890\nstillsecret", leak: "MIIBogIBAAJBAL1234567890"},
+		{name: "stripe-like", input: `stripe = "value"`, leak: "value"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fa := &fakeAdapter{
+				name:      "fake",
+				responses: []adapter.Response{{Text: `{"findings":[{"id":"f-a","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`}},
+			}
+			findings := []finding.Finding{{ID: "f-a", Tool: "semgrep", RuleID: "r", Title: "t", Message: tc.input, Severity: finding.SeverityHigh, Location: finding.Location{Path: "x.txt", StartLine: 1}, Status: finding.StatusRaw}}
+			_, err := Run(context.Background(), fa, findings, Options{BatchSize: 1, MaxCalls: 1, Context: func(f finding.Finding) string { return tc.input }})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			prompt := fa.requests[0].Prompt
+			if strings.Contains(prompt, tc.leak) {
+				t.Fatalf("leak %q in prompt: %s", tc.leak, prompt)
+			}
+			if !strings.Contains(prompt, "[REDACTED]") {
+				t.Fatalf("missing redaction marker: %s", prompt)
+			}
+		})
+	}
+}
+
 func TestParseVerdictsUnwrapsCLIEnvelope(t *testing.T) {
 	text := `{"type":"result","result":"{\"findings\":[{\"id\":\"a1\",\"exploitable\":true,\"reachable\":true,\"severity\":\"high\",\"rationale\":\"reachable from the handler\"}]}"}`
 	got, err := parseVerdicts(text)
@@ -347,5 +387,77 @@ func TestParseVerdictsUnwrapsCLIEnvelope(t *testing.T) {
 	v, ok := got["a1"]
 	if !ok || !v.Exploitable || v.Severity != "high" {
 		t.Fatalf("unexpected verdicts: %+v", got)
+	}
+}
+
+func TestPromptFromSourceSliceHasNoSecrets(t *testing.T) {
+	fake := "Zq9x" + "Plm4" + "Rt7v"
+	cases := []struct {
+		name string
+		path string
+		line string
+		// pemRest: an unterminated key masks everything after it, so no slice text survives.
+		pemRest bool
+	}{
+		{name: "dotenv assign", path: "app.go", line: "DB_PASSWORD=" + fake},
+		{name: "const camel", path: "app.go", line: `const dbPassword = "` + fake + `"`},
+		{name: "json key", path: "app.go", line: `cfg := map[string]string{"password": "` + fake + `"}`},
+		{name: "url creds", path: "app.go", line: `dsn := "postgres://user:` + fake + `@host/db"`},
+		{name: "stripe", path: "app.go", line: `stripe = "` + fake + `"`},
+		{name: "walrus", path: "app.go", line: `token := "` + fake + `"`},
+		{name: "unterminated pem", path: "app.go", line: "-----BEGIN RSA PRIVATE KEY-----\n" + fake, pemRest: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := "package p\n\nfunc run() {\n\tx := 1\n\t" + tc.line + "\n\tuse(x)\n}\n"
+			if err := os.WriteFile(filepath.Join(dir, tc.path), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f := finding.Finding{ID: "f-a", Tool: "semgrep", RuleID: "r", Title: "t", Message: "m", Severity: finding.SeverityHigh, Location: finding.Location{Path: tc.path, StartLine: 6}, Status: finding.StatusRaw}
+			fa := &fakeAdapter{
+				name:      "fake",
+				responses: []adapter.Response{{Text: `{"findings":[{"id":"f-a","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`}},
+			}
+			all := []finding.Finding{f}
+			_, err := Run(context.Background(), fa, all, Options{BatchSize: 1, MaxCalls: 1, WorkDir: dir, Context: func(f finding.Finding) string {
+				return SourceContextWithFindings(dir, f, all)
+			}})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			prompt := fa.requests[0].Prompt
+			if strings.Contains(prompt, fake) {
+				t.Fatalf("secret leaked into prompt: %s", prompt)
+			}
+			if !tc.pemRest && !strings.Contains(prompt, "use(x)") {
+				t.Fatalf("slice missing from prompt: %s", prompt)
+			}
+		})
+	}
+}
+
+func TestPromptMasksLinesOfOtherSecretFindings(t *testing.T) {
+	fake := "Zq9x" + "Plm4" + "Rt7v"
+	dir := t.TempDir()
+	src := "package p\n\nfunc run() {\n\tx := 1\n\tconfig := \"" + fake + "\"\n\tuse(x)\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "app.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := finding.Finding{ID: "f-a", Tool: "semgrep", RuleID: "r", Title: "t", Message: "m", Severity: finding.SeverityHigh, Location: finding.Location{Path: "app.go", StartLine: 6}, Status: finding.StatusRaw}
+	secret := finding.Finding{ID: "f-b", Tool: "gitleaks", RuleID: "generic", Title: "t", Message: "m", Severity: finding.SeverityHigh, Location: finding.Location{Path: "app.go", StartLine: 5}, Status: finding.StatusRaw}
+	all := []finding.Finding{f, secret}
+	fa := &fakeAdapter{
+		name:      "fake",
+		responses: []adapter.Response{{Text: `{"findings":[{"id":"f-a","exploitable":false,"reachable":false,"severity":"low","rationale":"ok"}]}`}},
+	}
+	_, err := Run(context.Background(), fa, []finding.Finding{f}, Options{BatchSize: 1, MaxCalls: 1, WorkDir: dir, Context: func(f finding.Finding) string {
+		return SourceContextWithFindings(dir, f, all)
+	}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if prompt := fa.requests[0].Prompt; strings.Contains(prompt, fake) {
+		t.Fatalf("secret line leaked into prompt: %s", prompt)
 	}
 }
