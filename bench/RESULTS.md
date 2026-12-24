@@ -4,17 +4,14 @@
 
 | App | Vuln found/total | Traps flagged | Vuln confirmed | Vuln refuted | Traps confirmed | Locked red | Turned green | Still red | Scan seconds |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| deploy-config | 2/3 | 0/2 | 2 | 0 | 0 | 2 | 2 | 0 | 16.32 |
-| express-api | 7/8 | 0/2 | 7 | 0 | 0 | 7 | 7 | 0 | 16.84 |
-| next-shop | 4/6 | 1/3 | 4 | 0 | 0 | 4 | 4 | 0 | 15.36 |
-| total | 13/17 | 1/7 | 13 | 0 | 0 | 13 | 13 | 0 | 48.52 |
+| deploy-config | 3/3 | 0/2 | 3 | 0 | 0 | 3 | 3 | 0 | 14.34 |
+| express-api | 8/8 | 0/2 | 8 | 0 | 0 | 8 | 8 | 0 | 17.84 |
+| next-shop | 6/6 | 1/3 | 5 | 0 | 0 | 5 | 5 | 0 | 25.76 |
+| total | 17/17 | 1/7 | 16 | 0 | 0 | 16 | 16 | 0 | 57.94 |
 
 ## Missed vulnerable items
 
-- deploy-config/healthcheck-none (Dockerfile.worker:4 class=config)
-- express-api/db-password (settings.js:3 class=secret)
-- next-shop/delete-without-auth (app/api/orders/[id]/route.ts:3 class=auth)
-- next-shop/sql-concat (app/api/search/route.ts:5 class=injection)
+- none
 
 ## Wrong verdicts
 

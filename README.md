@@ -112,6 +112,10 @@ will vary with project size and network speed.
 - Oracles cover secrets, dependency versions, simple patterns and a few configuration rules
   (Dockerfile `USER` and `HEALTHCHECK`, GitHub workflow permissions). Other findings stay
   inconclusive.
+- Routes that write data with no visible session or owner check (redgreen's `auth` opengrep
+  rules) are reported as `inconclusive`, with evidence starting `suspected:`. A static rule cannot
+  show that the request succeeds, or that middleware outside the file enforces the check, so
+  these are never confirmed and get no lock test. Review each one.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
 - Generated secret and pattern tests count matching lines in the whole file, not a fixed line
   number, so adding or moving lines does not turn them green. When several identical lines
