@@ -85,7 +85,11 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 	if err != nil {
 		return nil, fmt.Errorf("image unavailable: %w", err)
 	}
-	if fs, ok := r.cache.Load(commit, t.name, t.version(), digest); ok {
+	version := t.version()
+	if t.rules {
+		version += "+rules." + rulesVersion()
+	}
+	if fs, ok := r.cache.Load(commit, t.name, version, digest); ok {
 		return fs, nil
 	}
 
@@ -116,12 +120,25 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		}
 	}
 
+	mounts := r.mounts(t, src, outDir)
+	if t.rules {
+		rulesDir, err := os.MkdirTemp("", "redgreen-rules-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(rulesDir)
+		if err := writeRules(rulesDir); err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, Mount{Source: rulesDir, Target: "/rules", ReadOnly: true})
+	}
+
 	runErr := r.docker.Run(ctx, RunOptions{
 		Image:   t.image,
 		Args:    t.args,
 		Network: t.network,
 		Env:     append([]string{"HOME=/tmp"}, t.env...),
-		Mounts:  r.mounts(t, src, outDir),
+		Mounts:  mounts,
 	})
 
 	fs, parsed, err := collectSARIF(outDir)
@@ -141,7 +158,7 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 		fs[i].Tool = t.name
 	}
 	// Caching is best-effort; a write failure must not lose the scan.
-	_ = r.cache.Store(commit, t.name, t.version(), digest, fs)
+	_ = r.cache.Store(commit, t.name, version, digest, fs)
 	return fs, nil
 }
 

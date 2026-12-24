@@ -22,6 +22,9 @@ type secretOracle struct{}
 func (secretOracle) Name() string { return "secret" }
 
 func (secretOracle) Supports(f finding.Finding) bool {
+	if f.Tool == "opengrep" {
+		return redgreenRule(f.RuleID) == "secrets.hardcoded-credential"
+	}
 	return f.Tool == "gitleaks"
 }
 

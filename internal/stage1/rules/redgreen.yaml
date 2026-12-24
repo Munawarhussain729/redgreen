@@ -1,0 +1,266 @@
+# redgreen's own opengrep rules. They run next to the registry rules
+# (--config auto). Every auth rule is a static guess: it reports routes
+# that write data with no visible session or owner check. The proof stage
+# marks those findings suspected, never confirmed.
+rules:
+  - id: redgreen.auth.nextjs-write-without-check
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      This Next.js route handler writes data and shows no session or owner check in its body.
+      Confirm that middleware or a helper enforces the check for anonymous users and for other owners.
+    metadata:
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+      confidence: LOW
+    patterns:
+      - pattern-inside: |
+          export async function $METHOD(...) {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(POST|PUT|PATCH|DELETE)$
+      - pattern-either:
+          - pattern: $DB.$TABLE.$WRITE(...)
+          - pattern: $DB.$WRITE(...)
+      - metavariable-regex:
+          metavariable: $WRITE
+          regex: ^(create|createMany|update|updateMany|upsert|delete|deleteMany|insert|remove|destroy)$
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getServerSession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            auth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getSession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            requireAuth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            requireUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getCurrentUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            currentUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            verifySession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            withAuth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            $SESSION.user.id
+            ...
+          }
+
+  - id: redgreen.auth.nextjs-sql-write-without-check
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      This Next.js route handler runs a raw SQL write and shows no session or owner check in its body.
+      Confirm that middleware or a helper enforces the check for anonymous users and for other owners.
+    metadata:
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+      confidence: LOW
+    patterns:
+      - pattern-inside: |
+          export async function $METHOD(...) {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(POST|PUT|PATCH|DELETE)$
+      - pattern-regex: (?i)\.(query|execute|exec|raw|queryRaw|queryRawUnsafe|executeRaw|executeRawUnsafe)\(\s*["'`]\s*(insert\s+into|update\s+\w+\s+set|delete\s+from)\b
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getServerSession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            auth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getSession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            requireAuth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            requireUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            getCurrentUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            currentUser
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            verifySession
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            withAuth
+            ...
+          }
+      - pattern-not-inside: |
+          export async function $OTHER(...) {
+            ...
+            $SESSION.user.id
+            ...
+          }
+
+
+  - id: redgreen.auth.express-write-without-check
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      This Express route handler writes data and has no auth middleware on the route, and its body shows no
+      session or user check. Confirm that an app-level middleware enforces the check for anonymous users and
+      for other owners.
+    metadata:
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+      confidence: LOW
+    patterns:
+      - pattern: $APP.$METHOD($PATH, $HANDLER)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(post|put|patch|delete)$
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: ^["'`]/
+      - metavariable-regex:
+          metavariable: $HANDLER
+          regex: ^(?![\s\S]*(req|request)\.(user|session|auth))[\s\S]*(\b(create|createMany|update|updateMany|upsert|delete|deleteMany|insert|remove|destroy)\s*\(|(?i)\b(insert\s+into|update\s+\w+\s+set|delete\s+from)\b)[\s\S]*$
+
+  - id: redgreen.auth.express-middleware-write-without-check
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      This Express route handler writes data behind a middleware that does not look like an auth check, and its
+      body shows no session or user check. Confirm that the middleware enforces auth for anonymous users and for
+      other owners.
+    metadata:
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+      confidence: LOW
+    patterns:
+      - pattern: $APP.$METHOD($PATH, $MW, $HANDLER)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(post|put|patch|delete)$
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: ^["'`]/
+      - metavariable-regex:
+          metavariable: $MW
+          regex: ^(?![\s\S]*(?i)(auth|session|login|verify|guard|protect|token|user))[\s\S]*$
+      - metavariable-regex:
+          metavariable: $HANDLER
+          regex: ^(?![\s\S]*(req|request)\.(user|session|auth))[\s\S]*(\b(create|createMany|update|updateMany|upsert|delete|deleteMany|insert|remove|destroy)\s*\(|(?i)\b(insert\s+into|update\s+\w+\s+set|delete\s+from)\b)[\s\S]*$
+
+  - id: redgreen.injection.sql-string-concat
+    languages: [javascript, typescript, python]
+    severity: ERROR
+    message: >-
+      A SQL statement is built by joining a string with a variable. Pass the value as a bound parameter instead.
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+      confidence: MEDIUM
+    pattern-regex: \.(query|execute|exec|raw|queryRaw|queryRawUnsafe|executeRaw|executeRawUnsafe)\(\s*(?:"[^"\n]*\b(?:SELECT|INSERT|UPDATE|DELETE|select|insert|update|delete)\b[^"\n]*"|'[^'\n]*\b(?:SELECT|INSERT|UPDATE|DELETE|select|insert|update|delete)\b[^'\n]*')\s*(\+|%)
+
+  - id: redgreen.injection.sql-template-interpolation
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A SQL statement is built with a template literal that interpolates a variable. Pass the value as a bound parameter instead.
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+      confidence: MEDIUM
+    pattern-regex: \.(query|execute|exec|raw|queryRaw|queryRawUnsafe|executeRaw|executeRawUnsafe)\(\s*`[^`\n]*\b(SELECT|INSERT|UPDATE|DELETE|select|insert|update|delete)\b[^`\n]*\$\{
+
+  - id: redgreen.secrets.hardcoded-credential
+    languages: [javascript, typescript, python]
+    severity: ERROR
+    message: >-
+      A credential-named setting holds a literal value in the source. Read it from the environment or a secret store.
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      confidence: MEDIUM
+    pattern-regex: (?i)[A-Za-z0-9_]*(password|passwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret)[A-Za-z0-9_]*["']?\s*[:=]\s*["'][^"'\s]{8,}["']
+
+  - id: redgreen.dockerfile.healthcheck-none
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      The Dockerfile disables the health check with HEALTHCHECK NONE. Orchestrators then cannot detect a hung container.
+    metadata:
+      category: security
+      cwe: "CWE-693: Protection Mechanism Failure"
+      confidence: MEDIUM
+    paths:
+      include:
+        - "Dockerfile*"
+    pattern-regex: (?im)^\s*HEALTHCHECK\s+NONE\b

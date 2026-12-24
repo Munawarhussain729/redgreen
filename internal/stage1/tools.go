@@ -11,6 +11,9 @@ type toolSpec struct {
 	args    []string
 	network bool     // see per-tool comments
 	env     []string // extra container env on top of HOME=/tmp
+	// rules mounts redgreen's own ruleset read-only at /rules. Its
+	// version joins the cache key, see rulesVersion.
+	rules bool
 }
 
 // version approximates the tool version by the image tag; the image
@@ -79,11 +82,12 @@ var tools = []toolSpec{
 		// exists. Built from docker/opengrep — checksum-pinned,
 		// scratch runtime, amd64 and arm64.
 		image: "ghcr.io/munawarhussain729/redgreen-opengrep:1.33.1",
-		// --config auto downloads the ruleset at run time; swap in a
-		// mounted rules file later if this must run offline
+		// --config auto downloads the registry ruleset at run time;
+		// redgreen's own rules come from the embedded file mounted at /rules
 		network: true,
+		rules:   true,
 		args: []string{
-			"scan", "--config", "auto",
+			"scan", "--config", "auto", "--config", "/rules/" + rulesFile,
 			"--sarif", "--output", "/out/opengrep.sarif", "/src",
 		},
 	},
