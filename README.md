@@ -51,6 +51,9 @@ redgreen lock .
 redgreen lock --verify .
 ```
 
+While a command runs, its steps are printed to stderr, and a long step repeats every 10 seconds
+that it is still running. Results go to stdout.
+
 Everything is written under `.redgreen/` in the scanned directory. Add it to `.gitignore`,
 or commit `.redgreen/tests/` if you want the regression tests in your repo. redgreen refuses
 to run if `.redgreen` or anything inside it is a symlink.

@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/Munawarhussain729/redgreen/internal/progress"
 )
 
 const usage = "usage: redgreen scan <dir> | triage <dir> | prove <dir> | lock [--verify] <dir> | report <dir> | sandbox install|run <dir> | mcp [--root dir] [--allow-triage] [--allow-verify] | version"
@@ -31,7 +33,23 @@ func main() {
 		"version": runVersion,
 	}
 	if run, ok := commands[os.Args[1]]; ok {
-		if code := run(ctx, os.Args[2:]); code != 0 {
+		// mcp speaks a protocol to another program, so it stays quiet
+		if os.Args[1] != "mcp" {
+			ctx = progress.With(ctx, os.Stderr)
+		}
+		// scan and triage report their own steps; these have one each
+		done := func(string) {}
+		switch os.Args[1] {
+		case "prove", "lock", "report", "sandbox":
+			done = progress.Start(ctx, os.Args[1])
+		}
+		code := run(ctx, os.Args[2:])
+		if code == 0 {
+			done("done")
+		} else {
+			done("failed")
+		}
+		if code != 0 {
 			os.Exit(code)
 		}
 		return
