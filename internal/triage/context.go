@@ -92,16 +92,16 @@ func isSensitivePath(rel string) bool {
 	return false
 }
 
+// isSecretFinding judges by scanner and rule id. Messages are not used: many
+// unrelated rules mention a token or a password in their advice.
 func isSecretFinding(f finding.Finding) bool {
-	tool := strings.ToLower(strings.TrimSpace(f.Tool))
-	rule := strings.ToLower(strings.TrimSpace(f.RuleID))
-	title := strings.ToLower(strings.TrimSpace(f.Title))
-	msg := strings.ToLower(strings.TrimSpace(f.Message))
+	tool := strings.ToLower(f.Tool)
 	if tool == "gitleaks" || strings.Contains(tool, "secret") {
 		return true
 	}
-	for _, s := range []string{rule, title, msg} {
-		if strings.Contains(s, "secret") || strings.Contains(s, "credential") || strings.Contains(s, "password") || strings.Contains(s, "private key") || strings.Contains(s, "token") || strings.Contains(s, "api key") {
+	rule := strings.ToLower(f.RuleID)
+	for _, w := range []string{"secret", "credential", "password", "private-key", "api-key", "apikey", "access-key", "token", "-pat", "hardcoded"} {
+		if strings.Contains(rule, w) {
 			return true
 		}
 	}
