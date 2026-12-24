@@ -14,6 +14,7 @@ type toolSpec struct {
 	// rules mounts redgreen's own ruleset read-only at /rules. Its
 	// version joins the cache key, see rulesVersion.
 	rules bool
+	empty string // error text that means there was nothing to scan
 }
 
 // version approximates the tool version by the image tag; the image
@@ -60,6 +61,8 @@ var tools = []toolSpec{
 		image: "ghcr.io/google/osv-scanner:v2.0.2",
 		// queries the osv.dev API per dependency; no offline mode
 		network: true,
+		// it fails on a project with nothing for it to read
+		empty: "No package sources found",
 		args: []string{
 			"scan", "--recursive",
 			"--format", "sarif", "--output", "/out/osv.sarif", "/src",

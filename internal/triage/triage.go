@@ -307,8 +307,11 @@ func applyVerdicts(batch []finding.Finding, verdicts map[string]verdict) {
 			Rationale:   strings.TrimSpace(v.Rationale),
 		}
 		batch[i].Severity = sev
+		// an AI verdict never confirms; only a proof does
 		if v.Exploitable {
-			batch[i].Status = finding.StatusConfirmed
+			if batch[i].Status != finding.StatusConfirmed {
+				batch[i].Status = finding.StatusTriaged
+			}
 		} else {
 			batch[i].Status = finding.StatusDismissed
 		}

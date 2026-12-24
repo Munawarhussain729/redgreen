@@ -148,6 +148,9 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 	fs, parsed, err := collectSARIF(outDir)
 	// A report that parsed cleanly with no results is a successful scan.
 	if len(fs) == 0 && parsed == 0 {
+		if runErr != nil && t.empty != "" && strings.Contains(runErr.Error(), t.empty) {
+			return nil, nil
+		}
 		if runErr != nil {
 			return nil, runErr
 		}

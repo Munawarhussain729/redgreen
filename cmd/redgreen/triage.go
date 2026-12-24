@@ -43,7 +43,7 @@ type localTier struct {
 type triageSummary struct {
 	Total              int      `json:"total"`
 	Triaged            int      `json:"triaged"`
-	Confirmed          int      `json:"confirmed"`
+	Exploitable        int      `json:"likelyExploitable"`
 	Dismissed          int      `json:"dismissed"`
 	Untriaged          int      `json:"untriaged"`
 	Escalated          int      `json:"escalated,omitempty"`
@@ -58,8 +58,8 @@ func (s *triageSummary) text() string {
 	if s.AdapterUnavailable {
 		return fmt.Sprintf("0/%d findings triaged (adapter unavailable) -> %s", s.Total, s.Path)
 	}
-	return fmt.Sprintf("%d findings: %d triaged, %d confirmed, %d dismissed, %d untriaged -> %s",
-		s.Total, s.Triaged, s.Confirmed, s.Dismissed, s.Untriaged, s.Path)
+	return fmt.Sprintf("%d findings: %d triaged (%d likely exploitable), %d dismissed, %d untriaged -> %s",
+		s.Total, s.Triaged, s.Exploitable, s.Dismissed, s.Untriaged, s.Path)
 }
 
 func runTriage(ctx context.Context, args []string) int {
@@ -205,14 +205,14 @@ func triageTiered(ctx context.Context, dir string, findings []finding.Finding, b
 func summarizeTriage(res triage.Result, out string, quotaHit bool) *triageSummary {
 	counts := countByStatus(res.Findings)
 	s := &triageSummary{
-		Total:     len(res.Findings),
-		Triaged:   counts.triaged,
-		Confirmed: counts.confirmed,
-		Dismissed: counts.dismissed,
-		Untriaged: counts.untriaged,
-		Escalated: res.Escalated,
-		QuotaHit:  quotaHit,
-		Path:      out,
+		Total:       len(res.Findings),
+		Triaged:     counts.triaged,
+		Exploitable: counts.exploitable,
+		Dismissed:   counts.dismissed,
+		Untriaged:   counts.untriaged,
+		Escalated:   res.Escalated,
+		QuotaHit:    quotaHit,
+		Path:        out,
 	}
 	for _, be := range res.Errors {
 		s.Errors = append(s.Errors, fmt.Sprintf("batch %d failed: %v", be.Batch, be.Err))
@@ -263,10 +263,10 @@ func saveTriaged(dir string, findings []finding.Finding) error {
 }
 
 type statusCounts struct {
-	triaged   int
-	confirmed int
-	dismissed int
-	untriaged int
+	triaged     int
+	exploitable int
+	dismissed   int
+	untriaged   int
 }
 
 func countByStatus(findings []finding.Finding) statusCounts {
@@ -276,11 +276,11 @@ func countByStatus(findings []finding.Finding) statusCounts {
 		case finding.StatusDismissed:
 			c.dismissed++
 			c.triaged++
-		case finding.StatusConfirmed:
-			c.confirmed++
+		case finding.StatusTriaged, finding.StatusConfirmed:
 			c.triaged++
-		case finding.StatusTriaged:
-			c.triaged++
+			if f.Triage != nil && f.Triage.Exploitable {
+				c.exploitable++
+			}
 		default:
 			c.untriaged++
 		}

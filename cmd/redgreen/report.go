@@ -12,8 +12,6 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/locktest/store"
 	"github.com/Munawarhussain729/redgreen/internal/proof"
 	"github.com/Munawarhussain729/redgreen/internal/report"
-	"github.com/Munawarhussain729/redgreen/internal/sarif"
-	"github.com/Munawarhussain729/redgreen/internal/stage1"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
@@ -58,13 +56,16 @@ func reportDir(dir string) (*reportSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
-	findings, err := loadReportFindings(dir)
+	findings, scanned, err := loadReportFindings(dir)
 	if err != nil {
 		return nil, err
 	}
 
 	records, err := store.Load(dir)
 	if err == nil {
+		if scanned {
+			records = knownRecords(records, findings)
+		}
 		findings = mergeProofs(findings, records)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -97,34 +98,58 @@ func reportDir(dir string) (*reportSummary, error) {
 	}, nil
 }
 
-func loadReportFindings(dir string) ([]finding.Finding, error) {
-	triagedPath := filepath.Join(dir, triagedFile)
-	data, err := os.ReadFile(triagedPath)
-	if err == nil {
-		var doc triagedDoc
+// loadReportFindings starts from the latest scan and adds the triage verdicts
+// of findings still in it. scanned is false when only triage output exists.
+func loadReportFindings(dir string) (findings []finding.Finding, scanned bool, err error) {
+	var doc triagedDoc
+	data, err := os.ReadFile(filepath.Join(dir, triagedFile))
+	switch {
+	case err == nil:
 		if err := json.Unmarshal(data, &doc); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return doc.Findings, nil
+	case !os.IsNotExist(err):
+		return nil, false, err
 	}
-	if !os.IsNotExist(err) {
-		return nil, err
+	// only proofs confirm; older versions also wrote it for AI verdicts
+	for i := range doc.Findings {
+		if doc.Findings[i].Status == finding.StatusConfirmed {
+			doc.Findings[i].Status = finding.StatusTriaged
+		}
 	}
 
-	data, err = os.ReadFile(filepath.Join(dir, ".redgreen", "findings.sarif"))
-	if err != nil {
-		return nil, err
+	findings, err = loadFindings(dir)
+	if errors.Is(err, os.ErrNotExist) && data != nil {
+		return doc.Findings, false, nil
 	}
-	findings, err := sarif.Parse(data)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	judged := make(map[string]finding.Finding, len(doc.Findings))
+	for _, f := range doc.Findings {
+		judged[f.ID] = f
 	}
 	for i := range findings {
-		if findings[i].ID == "" {
-			findings[i].ID = stage1.Fingerprint(findings[i])
+		if f, ok := judged[findings[i].ID]; ok {
+			findings[i].Status, findings[i].Severity, findings[i].Triage = f.Status, f.Severity, f.Triage
 		}
 	}
-	return findings, nil
+	return findings, true, nil
+}
+
+// knownRecords drops proofs of findings that are not in the latest scan.
+func knownRecords(records []store.Record, findings []finding.Finding) []store.Record {
+	known := make(map[string]bool, len(findings))
+	for _, f := range findings {
+		known[f.ID] = true
+	}
+	var out []store.Record
+	for _, rec := range records {
+		if known[rec.Result.FindingID] || known[rec.Finding.ID] {
+			out = append(out, rec)
+		}
+	}
+	return out
 }
 
 func mergeProofs(findings []finding.Finding, records []store.Record) []finding.Finding {

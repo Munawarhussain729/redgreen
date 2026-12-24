@@ -119,7 +119,7 @@ func TestEscalatesOnlyUncertainOrHighSeverity(t *testing.T) {
 	if res.Findings[0].Status != finding.StatusDismissed {
 		t.Fatalf("remote tier should be able to dismiss f-a, got %s", res.Findings[0].Status)
 	}
-	if res.Findings[1].Status != finding.StatusConfirmed || res.Findings[1].Severity != finding.SeverityCritical {
+	if res.Findings[1].Status != finding.StatusTriaged || res.Findings[1].Severity != finding.SeverityCritical {
 		t.Fatalf("remote verdict not applied to f-b: %+v", res.Findings[1])
 	}
 	if res.Findings[2].Status != finding.StatusTriaged || res.Findings[3].Status != finding.StatusTriaged {
