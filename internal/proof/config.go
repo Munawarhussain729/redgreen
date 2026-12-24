@@ -53,7 +53,8 @@ func isDockerfileUserRule(f finding.Finding) bool {
 }
 
 func isDockerfileHealthcheckRule(f finding.Finding) bool {
-	return f.RuleID == "CKV_DOCKER_2" || f.RuleID == "DS026"
+	return f.RuleID == "CKV_DOCKER_2" || f.RuleID == "DS026" ||
+		redgreenRule(f.RuleID) == "dockerfile.healthcheck-none"
 }
 
 func isWorkflowPermRule(f finding.Finding) bool {

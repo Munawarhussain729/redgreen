@@ -11,6 +11,7 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/adapter"
 	"github.com/Munawarhussain729/redgreen/internal/adapter/claude"
+	"github.com/Munawarhussain729/redgreen/internal/adapter/ollama"
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
@@ -26,6 +27,17 @@ type triagedDoc struct {
 
 var newClaudeAdapter = func() adapter.CliAdapter { return claude.New() }
 
+var newLocalAdapter = func(host, model string, allowRemote bool) (adapter.CliAdapter, error) {
+	return ollama.New(ollama.Config{Host: host, Model: model, AllowRemote: allowRemote})
+}
+
+// localTier configures the optional local model that runs before Claude.
+type localTier struct {
+	Model       string
+	Host        string
+	AllowRemote bool
+}
+
 // triageSummary is the result of one triage run; it doubles as the MCP
 // tool's structured output.
 type triageSummary struct {
@@ -34,6 +46,7 @@ type triageSummary struct {
 	Confirmed          int      `json:"confirmed"`
 	Dismissed          int      `json:"dismissed"`
 	Untriaged          int      `json:"untriaged"`
+	Escalated          int      `json:"escalated,omitempty"`
 	AdapterUnavailable bool     `json:"adapterUnavailable,omitempty"`
 	AdapterError       string   `json:"adapterError,omitempty"`
 	QuotaHit           bool     `json:"quotaHit,omitempty"`
@@ -54,15 +67,22 @@ func runTriage(ctx context.Context, args []string) int {
 	fs.SetOutput(os.Stderr)
 	batchSize := fs.Int("batch-size", 5, "number of findings per model call")
 	maxCalls := fs.Int("max-calls", 20, "maximum number of model calls")
+	localModel := fs.String("local-model", "", "run this Ollama model first; only uncertain or high-severity findings go to Claude")
+	ollamaHost := fs.String("ollama-host", ollama.DefaultHost, "Ollama server URL for --local-model")
+	allowRemote := fs.Bool("allow-remote-ollama", false, "allow --ollama-host to be a non-loopback address; findings then leave this machine")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen triage [--batch-size N] [--max-calls N] <dir>")
+		fmt.Fprintln(os.Stderr, "usage: redgreen triage [--batch-size N] [--max-calls N] [--local-model M [--ollama-host URL]] <dir>")
 		return 2
 	}
 
-	s, err := triageDir(ctx, fs.Arg(0), *batchSize, *maxCalls)
+	var local *localTier
+	if *localModel != "" {
+		local = &localTier{Model: *localModel, Host: *ollamaHost, AllowRemote: *allowRemote}
+	}
+	s, err := triageDir(ctx, fs.Arg(0), *batchSize, *maxCalls, local)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "triage:", err)
 		return 1
@@ -81,14 +101,17 @@ func runTriage(ctx context.Context, args []string) int {
 }
 
 // triageDir judges dir's findings with the AI adapter and writes
-// dir/.redgreen/triaged.json.
-func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triageSummary, error) {
+// dir/.redgreen/triaged.json. A non-nil local runs a local model first.
+func triageDir(ctx context.Context, dir string, batchSize, maxCalls int, local *localTier) (*triageSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
 	findings, err := loadFindings(dir)
 	if err != nil {
 		return nil, err
+	}
+	if local != nil {
+		return triageTiered(ctx, dir, findings, batchSize, maxCalls, local)
 	}
 	out := filepath.Join(dir, triagedFile)
 
@@ -107,10 +130,19 @@ func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triag
 		}, nil
 	}
 
+	workDir, cleanup, err := triage.RedactedCopy(dir, findings)
+	if err != nil {
+		return nil, fmt.Errorf("redacted copy: %w", err)
+	}
+	defer cleanup()
+
 	res, err := triage.Run(ctx, aw, findings, triage.Options{
 		BatchSize: batchSize,
 		MaxCalls:  maxCalls,
-		WorkDir:   dir,
+		WorkDir:   workDir,
+		Context: func(f finding.Finding) string {
+			return triage.SourceContextWithFindings(dir, f, findings)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -119,6 +151,58 @@ func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triag
 		return nil, err
 	}
 
+	return summarizeTriage(res, out, aw.hit), nil
+}
+
+// triageTiered runs the local model on every finding, then sends the ones it
+// is uncertain about, or rates high, to Claude when Claude is available.
+// If the local model is unavailable, it fails rather than sending the
+// findings to Claude unfiltered.
+func triageTiered(ctx context.Context, dir string, findings []finding.Finding, batchSize, maxCalls int, local *localTier) (*triageSummary, error) {
+	out := filepath.Join(dir, triagedFile)
+	l, err := newLocalAdapter(local.Host, local.Model, local.AllowRemote)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Available(ctx); err != nil {
+		return nil, fmt.Errorf("local tier: %w", err)
+	}
+
+	claudeCLI := newClaudeAdapter()
+	aw := &quotaWatch{CliAdapter: claudeCLI}
+	var remote adapter.CliAdapter = aw
+	var remoteNote string
+	if err := claudeCLI.Available(ctx); err != nil {
+		remote = nil
+		remoteNote = "escalations skipped, claude unavailable: " + err.Error()
+	}
+
+	workDir, cleanup, err := triage.RedactedCopy(dir, findings)
+	if err != nil {
+		return nil, fmt.Errorf("redacted copy: %w", err)
+	}
+	defer cleanup()
+
+	res, err := triage.RunTiered(ctx, l, remote, findings, triage.Options{
+		BatchSize: batchSize,
+		MaxCalls:  maxCalls,
+		WorkDir:   workDir,
+		Context: func(f finding.Finding) string {
+			return triage.SourceContextWithFindings(dir, f, findings)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := saveTriaged(dir, res.Findings); err != nil {
+		return nil, err
+	}
+	s := summarizeTriage(res, out, aw.hit)
+	s.AdapterError = remoteNote
+	return s, nil
+}
+
+func summarizeTriage(res triage.Result, out string, quotaHit bool) *triageSummary {
 	counts := countByStatus(res.Findings)
 	s := &triageSummary{
 		Total:     len(res.Findings),
@@ -126,13 +210,14 @@ func triageDir(ctx context.Context, dir string, batchSize, maxCalls int) (*triag
 		Confirmed: counts.confirmed,
 		Dismissed: counts.dismissed,
 		Untriaged: counts.untriaged,
-		QuotaHit:  aw.hit,
+		Escalated: res.Escalated,
+		QuotaHit:  quotaHit,
 		Path:      out,
 	}
 	for _, be := range res.Errors {
 		s.Errors = append(s.Errors, fmt.Sprintf("batch %d failed: %v", be.Batch, be.Err))
 	}
-	return s, nil
+	return s
 }
 
 type quotaWatch struct {

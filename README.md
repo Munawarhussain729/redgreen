@@ -7,7 +7,7 @@ scanners, confirms each finding with ordinary code (no AI in the verdict), and t
 confirmed finding into a small test that fails while the bug exists and passes once you
 fix it. Red to green.
 
-> Status: early (v0.4). Expect rough edges.
+> Status: early (v0.5). Expect rough edges.
 
 ## How it works
 
@@ -78,13 +78,31 @@ directory — start with `--allow-verify` only for repos you trust.
 - Scanners run locally in containers. trivy fetches its vulnerability database, osv-scanner
   queries osv.dev with package names and versions, and opengrep downloads its rule set.
 - The prove and lock stages make no AI calls and no network calls.
-- `redgreen triage` sends redacted finding details to an AI CLI you already use and are
-  logged into (currently Claude Code). That CLI runs with read-only file tools inside the
-  scanned directory, so it can read files there to judge a finding; redaction applies to the
-  prompt, not to what the tool reads. Skip `triage` on code you cannot share with that
-  provider. redgreen never reads or forwards your login tokens. The scanned
+- `redgreen triage` sends redacted finding details and a redacted slice of the flagged code to
+  an AI CLI you already use and are logged into (currently Claude Code). That CLI runs with
+  read-only file tools inside a temporary redacted copy of the project, not the project itself.
+  The copy leaves out `.env*`, key and credential files, symlinks, binaries and large files, and
+  is deleted after the run. Redaction is pattern-based and can miss a secret with an unusual
+  format or name, so skip `triage` on code you cannot share with that provider. redgreen never reads or forwards your login tokens. The scanned
   project's own Claude settings, hooks and MCP servers are not loaded; your user settings are,
   so permissions you granted there still apply.
+- With `--local-model`, `redgreen triage` first sends the same redacted prompt to a model on
+  your machine through Ollama (`http://127.0.0.1:11434` by default). Only findings the local
+  model is unsure about, or rates high or critical, go on to Claude. The local model can
+  record a verdict and raise severity, but it never dismisses or confirms a finding. A host
+  that is not on this machine is refused unless you also pass `--allow-remote-ollama`, because
+  the prompt would then leave the machine.
+
+## Local model tier (optional)
+
+Triage can run a local model before Claude. It is off by default.
+
+```
+ollama pull qwen3:8b
+redgreen triage --local-model qwen3:8b .
+```
+
+Only `triage` uses the local model. Prove and lock still make no AI calls.
 
 ## Footprint
 
@@ -112,6 +130,11 @@ will vary with project size and network speed.
 - Oracles cover secrets, dependency versions, simple patterns and a few configuration rules
   (Dockerfile `USER` and `HEALTHCHECK`, GitHub workflow permissions). Other findings stay
   inconclusive.
+- Routes that write data with no visible session or owner check (redgreen's `auth` opengrep
+  rules) are reported as `inconclusive`, with evidence starting `suspected:`. A static rule cannot
+  show that the request succeeds, or that middleware outside the file enforces the check, so
+  these are never confirmed and get no lock test. Review each one.
+  `redgreen sandbox` can replay them in Docker; see above.
 - Generated tests are POSIX shell and read files; they do not exercise a running app.
 - Generated secret and pattern tests count matching lines in the whole file, not a fixed line
   number, so adding or moving lines does not turn them green. When several identical lines
@@ -124,6 +147,30 @@ will vary with project size and network speed.
   so read them before running on code you do not trust.
 - `.redgreen/` holds scan results and generated tests for the project. Add it to your
   `.gitignore` unless you want to commit the tests.
+
+## Sandbox proof for suspected missing-auth routes (opt-in)
+
+`redgreen sandbox` is a separate, explicit command. `scan`, `prove` and `lock` never run it.
+It takes the findings that `prove` left as `suspected:` (unguarded Express write routes) and
+replays the same write with no credentials in Docker. Only Express apps are supported for now.
+
+```
+redgreen sandbox install <dir>   # copy the project, npm ci --ignore-scripts (uses the network)
+redgreen sandbox run <dir>       # replay the writes on an internal-only network, no network access
+```
+
+- A finding is `confirmed` only when the unauthenticated write returns 2xx and a GET on the same
+  path changes (status or body). A 2xx alone is not enough. A rejected write is `inconclusive`,
+  because that does not show the route is protected in general.
+- Results go to `.redgreen/sandbox.json`. `proofs.json` is not changed, and `lock` makes no test from them.
+- The app and probe containers run as your user, read-only, with no capabilities, no new
+  privileges, memory, CPU and pid limits, and no host env or `.env` files. The app is on a
+  network created with `--internal`, and only the probe reaches it, as the host `app`.
+- Install is the only step with network access: npm fetches packages, so the install container
+  can reach whatever npm can. Install scripts are disabled.
+- The staged copy lives in your user cache (`REDGREEN_CACHE_DIR` or the OS cache dir), not in `.redgreen`.
+- Limits: one write per finding, a body of `{}` and path parameters set to `1`, no seeded data,
+  and the app must answer on port 3000. Routes mounted under a prefix elsewhere usually come back `inconclusive`.
 
 ## Claude Code skill
 
