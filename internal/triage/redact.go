@@ -14,7 +14,7 @@ var (
 	ghTokenPattern         = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)
 	bearerPattern          = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-]+`)
 	vendorTokenPattern     = regexp.MustCompile(`\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{16,}|xox[abeoprs]-[A-Za-z0-9\-]{10,}|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]*\.[A-Za-z0-9_\-]*|AIza[A-Za-z0-9_\-]{30,}|npm_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{16,}|github_pat_[A-Za-z0-9_]{20,})`)
-	webhookPattern         = regexp.MustCompile(`(https://hooks\.slack\.com/services/)[A-Za-z0-9/_\-]+`)
+	webhookPattern         = regexp.MustCompile(`(/services/)T[A-Z0-9]{2,}/B[A-Z0-9]{2,}/[A-Za-z0-9_\-]+`)
 	privateKeyPattern      = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
 	urlCredPattern         = regexp.MustCompile(`\b([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^@\s/]+)(@)`)
 )
