@@ -10,6 +10,7 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/adapter"
 	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/progress"
 )
 
 const (
@@ -137,6 +138,7 @@ func runBatches(ctx context.Context, a adapter.CliAdapter, findings []finding.Fi
 	res := Result{Findings: out}
 
 	calls := 0
+	batches := min((len(out)+opt.BatchSize-1)/opt.BatchSize, opt.MaxCalls)
 	for i := 0; i < len(out); i += opt.BatchSize {
 		if calls >= opt.MaxCalls {
 			break
@@ -148,14 +150,17 @@ func runBatches(ctx context.Context, a adapter.CliAdapter, findings []finding.Fi
 		batch := out[i:end]
 		calls++
 
+		done := progress.Start(ctx, fmt.Sprintf("triage: %s batch %d/%d", a.Name(), calls, batches))
 		verdicts, err := runBatch(ctx, a, batch, opt)
 		if err != nil {
+			done("failed")
 			if errors.Is(err, adapter.ErrQuota) {
 				return res
 			}
 			res.Errors = append(res.Errors, BatchError{Batch: calls, Err: err})
 			continue
 		}
+		done("done")
 		apply(out[i:end], verdicts)
 	}
 
@@ -302,8 +307,11 @@ func applyVerdicts(batch []finding.Finding, verdicts map[string]verdict) {
 			Rationale:   strings.TrimSpace(v.Rationale),
 		}
 		batch[i].Severity = sev
+		// an AI verdict never confirms; only a proof does
 		if v.Exploitable {
-			batch[i].Status = finding.StatusConfirmed
+			if batch[i].Status != finding.StatusConfirmed {
+				batch[i].Status = finding.StatusTriaged
+			}
 		} else {
 			batch[i].Status = finding.StatusDismissed
 		}

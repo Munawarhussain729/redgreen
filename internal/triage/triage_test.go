@@ -78,8 +78,8 @@ func TestRunBatchesAndFillsVerdicts(t *testing.T) {
 	if len(fa.requests) != 2 {
 		t.Fatalf("calls: got %d want 2", len(fa.requests))
 	}
-	if got[0].Status != finding.StatusConfirmed || got[0].Triage == nil || !got[0].Triage.Exploitable {
-		t.Fatalf("finding 0 not confirmed: %+v", got[0])
+	if got[0].Status != finding.StatusTriaged || got[0].Triage == nil || !got[0].Triage.Exploitable {
+		t.Fatalf("finding 0 not marked triaged: %+v", got[0])
 	}
 	if got[1].Status != finding.StatusDismissed || got[1].Triage == nil || got[1].Triage.Exploitable {
 		t.Fatalf("finding 1 not dismissed: %+v", got[1])

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/progress"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 )
 
@@ -61,12 +62,15 @@ func (r *Runner) Run(ctx context.Context, dir string) (*Result, error) {
 	commit := r.commitHash(src) + "\x00" + treeState(src)
 
 	res := &Result{}
-	for _, t := range r.tools {
+	for i, t := range r.tools {
+		done := progress.Start(ctx, fmt.Sprintf("scan: [%d/%d] %s", i+1, len(r.tools), t.name))
 		fs, err := r.runTool(ctx, t, src, commit)
 		if err != nil {
+			done("skipped")
 			res.Skipped = append(res.Skipped, Skip{Tool: t.name, Reason: err.Error()})
 			continue
 		}
+		done("done")
 		res.Ran = append(res.Ran, t.name)
 		res.Findings = append(res.Findings, fs...)
 	}
@@ -144,6 +148,9 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 	fs, parsed, err := collectSARIF(outDir)
 	// A report that parsed cleanly with no results is a successful scan.
 	if len(fs) == 0 && parsed == 0 {
+		if runErr != nil && t.empty != "" && strings.Contains(runErr.Error(), t.empty) {
+			return nil, nil
+		}
 		if runErr != nil {
 			return nil, runErr
 		}

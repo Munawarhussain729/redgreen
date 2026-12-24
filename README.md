@@ -26,7 +26,8 @@ redgreen report <dir>          # write .redgreen/report.md and .redgreen/report.
 2. **Prove.** Oracles re-read the code and lockfiles to decide whether a finding is real:
    secrets by rule shape and entropy, dependencies by installed version against the affected
    range, patterns by re-checking the flagged construct. Findings no oracle can judge stay
-   `inconclusive`; nothing is marked confirmed without proof.
+   `inconclusive`; nothing is marked confirmed without proof. An AI
+   verdict from `triage` never confirms a finding; it can only mark it `triaged` or `dismissed`.
 3. **Lock.** Each confirmed finding becomes a self-contained shell test. It must fail on the
    current tree; a test that passes on a vulnerable tree is rejected, not kept.
 4. **Fix, then verify.** Fix the issue and run `redgreen lock --verify`. The tests flip to green.
@@ -50,6 +51,9 @@ redgreen lock .
 # fix something, then
 redgreen lock --verify .
 ```
+
+While a command runs, its steps are printed to stderr, and a long step repeats every 10 seconds
+that it is still running. Results go to stdout.
 
 Everything is written under `.redgreen/` in the scanned directory. Add it to `.gitignore`,
 or commit `.redgreen/tests/` if you want the regression tests in your repo. redgreen refuses

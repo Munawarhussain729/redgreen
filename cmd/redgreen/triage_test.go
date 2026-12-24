@@ -120,7 +120,7 @@ func TestRunTriageHappyPath(t *testing.T) {
 	if len(doc.Findings) != 2 {
 		t.Fatalf("findings: %d", len(doc.Findings))
 	}
-	if doc.Findings[0].Status != finding.StatusConfirmed {
+	if doc.Findings[0].Status != finding.StatusTriaged {
 		t.Fatalf("first status: %s", doc.Findings[0].Status)
 	}
 	if doc.Findings[1].Status != finding.StatusDismissed {
