@@ -175,6 +175,9 @@ func triageTiered(ctx context.Context, dir string, findings []finding.Finding, b
 		BatchSize: batchSize,
 		MaxCalls:  maxCalls,
 		WorkDir:   dir,
+		Context: func(f finding.Finding) string {
+			return triage.SourceContextWithFindings(dir, f, findings)
+		},
 	})
 	if err != nil {
 		return nil, err
