@@ -130,10 +130,16 @@ func triageDir(ctx context.Context, dir string, batchSize, maxCalls int, local *
 		}, nil
 	}
 
+	workDir, cleanup, err := triage.RedactedCopy(dir, findings)
+	if err != nil {
+		return nil, fmt.Errorf("redacted copy: %w", err)
+	}
+	defer cleanup()
+
 	res, err := triage.Run(ctx, aw, findings, triage.Options{
 		BatchSize: batchSize,
 		MaxCalls:  maxCalls,
-		WorkDir:   dir,
+		WorkDir:   workDir,
 		Context: func(f finding.Finding) string {
 			return triage.SourceContextWithFindings(dir, f, findings)
 		},
@@ -171,10 +177,16 @@ func triageTiered(ctx context.Context, dir string, findings []finding.Finding, b
 		remoteNote = "escalations skipped, claude unavailable: " + err.Error()
 	}
 
+	workDir, cleanup, err := triage.RedactedCopy(dir, findings)
+	if err != nil {
+		return nil, fmt.Errorf("redacted copy: %w", err)
+	}
+	defer cleanup()
+
 	res, err := triage.RunTiered(ctx, l, remote, findings, triage.Options{
 		BatchSize: batchSize,
 		MaxCalls:  maxCalls,
-		WorkDir:   dir,
+		WorkDir:   workDir,
 		Context: func(f finding.Finding) string {
 			return triage.SourceContextWithFindings(dir, f, findings)
 		},

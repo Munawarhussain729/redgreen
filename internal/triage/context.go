@@ -76,13 +76,13 @@ func SourceContextWithFindings(projectDir string, f finding.Finding, all []findi
 func isSensitivePath(rel string) bool {
 	base := strings.ToLower(filepath.Base(filepath.Clean(rel)))
 	switch base {
-	case "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass":
+	case ".npmrc", ".pypirc", "credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass":
 		return true
 	}
 	switch {
 	case strings.HasPrefix(base, ".env"):
 		return true
-	case strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key"):
+	case strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || strings.Contains(base, ".tfstate") || strings.HasSuffix(base, ".tfvars"):
 		return true
 	case strings.Contains(base, "credential") || strings.Contains(base, "secret"):
 		if strings.HasSuffix(base, ".json") || strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".toml") || strings.HasSuffix(base, ".ini") || strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, ".env") {
