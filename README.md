@@ -85,6 +85,23 @@ directory — start with `--allow-verify` only for repos you trust.
   provider. redgreen never reads or forwards your login tokens. The scanned
   project's own Claude settings, hooks and MCP servers are not loaded; your user settings are,
   so permissions you granted there still apply.
+- With `--local-model`, `redgreen triage` first sends the same redacted prompt to a model on
+  your machine through Ollama (`http://127.0.0.1:11434` by default). Only findings the local
+  model is unsure about, or rates high or critical, go on to Claude. The local model can
+  record a verdict and raise severity, but it never dismisses or confirms a finding. A host
+  that is not on this machine is refused unless you also pass `--allow-remote-ollama`, because
+  the prompt would then leave the machine.
+
+## Local model tier (optional)
+
+Triage can run a local model before Claude. It is off by default.
+
+```
+ollama pull qwen3:8b
+redgreen triage --local-model qwen3:8b .
+```
+
+Only `triage` uses the local model. Prove and lock still make no AI calls.
 
 ## Footprint
 

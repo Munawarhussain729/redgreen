@@ -133,7 +133,7 @@ func toolReport(_ context.Context, dir string, _ json.RawMessage) (mcp.Result, e
 }
 
 func toolTriage(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
-	s, err := triageDir(ctx, dir, 0, 0)
+	s, err := triageDir(ctx, dir, 0, 0, nil)
 	if err != nil {
 		return mcp.Result{}, err
 	}

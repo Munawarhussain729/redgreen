@@ -28,7 +28,7 @@ func TestCommandsRefuseSymlinkedState(t *testing.T) {
 			"lock":   func() error { _, err := lockDir(ctx, dir, false); return err },
 			"verify": func() error { _, err := lockDir(ctx, dir, true); return err },
 			"report": func() error { _, err := reportDir(dir); return err },
-			"triage": func() error { _, err := triageDir(ctx, dir, 0, 0); return err },
+			"triage": func() error { _, err := triageDir(ctx, dir, 0, 0, nil); return err },
 		} {
 			if err := run(); err == nil || !isSymlinkRefusal(err) {
 				t.Errorf("%s with %s symlinked: err = %v", name, link, err)
