@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/sandbox"
 )
 
@@ -22,7 +24,7 @@ func runSandbox(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "install":
 		if err := sandbox.Install(ctx, dir, sandbox.NewDocker()); err != nil {
-			fmt.Fprintln(os.Stderr, "sandbox install:", err)
+			fmt.Fprintln(os.Stderr, "sandbox install:", scrub.Line(err.Error()))
 			return 1
 		}
 		fmt.Println("installed dependencies with install scripts disabled; run `redgreen sandbox run` next")
@@ -37,7 +39,7 @@ func runSandbox(ctx context.Context, args []string) int {
 func sandboxRun(ctx context.Context, dir string) int {
 	targets, err := sandbox.Candidates(dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sandbox run:", err)
+		fmt.Fprintln(os.Stderr, "sandbox run:", scrub.Line(err.Error()))
 		return 1
 	}
 	if len(targets) == 0 {
@@ -46,14 +48,14 @@ func sandboxRun(ctx context.Context, dir string) int {
 	}
 	outs, runErr := sandbox.Run(ctx, dir, sandbox.NewDocker(), targets)
 	if err := writeOutcomes(dir, outs); err != nil {
-		fmt.Fprintln(os.Stderr, "sandbox run:", err)
+		fmt.Fprintln(os.Stderr, "sandbox run:", scrub.Line(err.Error()))
 		return 1
 	}
 	for _, o := range outs {
-		fmt.Printf("%s %s:%d %s %s: %s\n", o.Verdict, o.Path, o.Line, o.Method, o.Route, o.Evidence)
+		fmt.Printf("%s %s:%d %s %s: %s\n", o.Verdict, scrub.Line(o.Path), o.Line, o.Method, scrub.Line(o.Route), scrub.Line(o.Evidence))
 	}
 	if runErr != nil {
-		fmt.Fprintln(os.Stderr, "sandbox run:", runErr)
+		fmt.Fprintln(os.Stderr, "sandbox run:", scrub.Line(runErr.Error()))
 		return 1
 	}
 	return 0

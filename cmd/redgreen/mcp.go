@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/mcp"
 )
 
@@ -27,7 +29,7 @@ func runMCP(ctx context.Context, args []string) int {
 	if base == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "mcp:", err)
+			fmt.Fprintln(os.Stderr, "mcp:", scrub.Line(err.Error()))
 			return 1
 		}
 		base = wd
@@ -35,7 +37,7 @@ func runMCP(ctx context.Context, args []string) int {
 
 	srv, err := mcp.NewServer("redgreen", version, base)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "mcp:", err)
+		fmt.Fprintln(os.Stderr, "mcp:", scrub.Line(err.Error()))
 		return 1
 	}
 	tools := mcpTools(*allowTriage, *allowVerify)
@@ -46,7 +48,7 @@ func runMCP(ctx context.Context, args []string) int {
 	// Stdout carries protocol messages only, so this goes to stderr.
 	fmt.Fprintf(os.Stderr, "mcp: serving %d tools, root %s\n", len(tools), base)
 	if err := srv.Serve(ctx, os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "mcp:", err)
+		fmt.Fprintln(os.Stderr, "mcp:", scrub.Line(err.Error()))
 		return 1
 	}
 	return 0

@@ -24,6 +24,11 @@ inputs:
     required: false
     default: "true"
 
+  category:
+    description: SARIF category. Use a distinct value for each directory scanned in the same workflow.
+    required: false
+    default: redgreen
+
   trust-head-baseline:
     description: >-
       On pull requests the baseline is read from the base branch, so a pull
@@ -106,13 +111,12 @@ runs:
         # Baseline: a pull request's own copy is replaced by the base branch's.
         if [ "$INPUT_TRUST_HEAD_BASELINE" != "true" ]; then
           file="$dir/.redgreen-baseline.json"
-          if [ -e "$file" ] || [ -L "$file" ]; then
+          if git -C "$dir" cat-file -e "$BASE_SHA:${prefix}.redgreen-baseline.json" 2>/dev/null; then
             rm -rf -- "$file"
-            if git -C "$dir" cat-file -e "$BASE_SHA:${prefix}.redgreen-baseline.json" 2>/dev/null; then
-              git -C "$dir" show "$BASE_SHA:${prefix}.redgreen-baseline.json" > "$file"
-            else
-              echo "::warning::the base branch has no baseline, so every finding counts as new"
-            fi
+            git -C "$dir" show "$BASE_SHA:${prefix}.redgreen-baseline.json" > "$file"
+          elif [ -e "$file" ] || [ -L "$file" ]; then
+            rm -rf -- "$file"
+            echo "::warning::the base branch has no baseline, so every finding counts as new"
           fi
         fi
 
@@ -155,7 +159,8 @@ runs:
         # runner tokens such as ACTIONS_RUNTIME_TOKEN are not visible to them.
         keep=()
         for name in PATH HOME TMPDIR LANG LC_ALL DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT \
-          XDG_RUNTIME_DIR HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+          DOCKER_TLS_VERIFY DOCKER_CERT_PATH XDG_RUNTIME_DIR \
+          HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
           if [ -n "${!name+set}" ]; then
             keep+=("$name=${!name}")
           fi
@@ -194,7 +199,7 @@ runs:
       continue-on-error: true
       with:
         sarif_file: ${{ steps.check.outputs.sarif-file }}
-        category: redgreen
+        category: ${{ inputs.category }}
 
     - name: Add report to job summary
       if: always()
@@ -216,8 +221,8 @@ runs:
       env:
         CHECK_EXIT: ${{ steps.check.outputs.exit-code }}
       run: |
-        code="${CHECK_EXIT:-2}"
-        case "$code" in
-          0) exit 0 ;;
-          *) echo "::error::redgreen check exited with $code" >&2; exit "$code" ;;
+        # A setup failure skips check. Keep the original error without inventing an exit code.
+        case "$CHECK_EXIT" in
+          ""|0) exit 0 ;;
+          *) echo "::error::redgreen check exited with $CHECK_EXIT" >&2; exit "$CHECK_EXIT" ;;
         esac

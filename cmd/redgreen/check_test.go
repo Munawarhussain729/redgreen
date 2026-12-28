@@ -190,6 +190,13 @@ func TestBaselineWithoutScannersWritesNothing(t *testing.T) {
 	}
 }
 
+func TestBaselineRuntimeErrorExitsOne(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if code := runBaseline(context.Background(), []string{t.TempDir()}); code != 1 {
+		t.Errorf("baseline without scanners exited %d, want 1", code)
+	}
+}
+
 func TestCheckUsageErrorsExitTwo(t *testing.T) {
 	ctx := context.Background()
 	for _, args := range [][]string{nil, {"--bogus", "."}, {".", "."}, {"--no-verify"}} {

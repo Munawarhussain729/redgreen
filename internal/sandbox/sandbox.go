@@ -24,10 +24,10 @@ import (
 )
 
 const (
-	installTimout = 10 * time.Minute
-	targetTimeout = 90 * time.Second
-	readyWaitMs   = 20000
-	cleanupWait   = 30 * time.Second
+	installTimeout = 10 * time.Minute
+	targetTimeout  = 90 * time.Second
+	readyWaitMs    = 20000
+	cleanupWait    = 30 * time.Second
 )
 
 // ErrUnsupported is returned for projects the sandbox does not handle yet.
@@ -109,7 +109,7 @@ func Install(ctx context.Context, dir string, d Docker) error {
 	if err != nil {
 		return err
 	}
-	ictx, cancel := context.WithTimeout(ctx, installTimout)
+	ictx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	args := installRunArgs(name, stage, userID(), []string{"sh", "-c", install})
 	_, runErr := d.Output(ictx, args)

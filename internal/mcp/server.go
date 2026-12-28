@@ -127,8 +127,15 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	for {
 		select {
 		case <-ctx.Done():
+			s.wg.Wait()
 			return ctx.Err()
 		case err := <-readErr:
+			// The reader can also report cancellation when it cannot send a
+			// line. Drain the tools on that path as well.
+			if ctx.Err() != nil {
+				s.wg.Wait()
+				return ctx.Err()
+			}
 			if errors.Is(err, io.EOF) {
 				s.wg.Wait()
 				return nil

@@ -192,8 +192,29 @@ func baseStepEnv(path, sha string) []string {
 	)
 }
 
+func TestActionSarifCategory(t *testing.T) {
+	data, err := os.ReadFile("../../action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, steps, ok := strings.Cut(string(data), "\noutputs:")
+	if !ok {
+		t.Fatal("missing action outputs")
+	}
+	_, category, ok := strings.Cut(inputs, "\n  category:\n")
+	category, _, _ = strings.Cut(category, "\n\n")
+	if !ok || !strings.Contains(category, "default: redgreen") {
+		t.Error("category should default to redgreen")
+	}
+	if !strings.Contains(steps, "category: ${{ inputs.category }}") {
+		t.Error("the upload must use the configured category")
+	}
+}
+
 func TestActionPullRequestUsesBaseSavedTests(t *testing.T) {
 	const sub = "sub/app"
+	withoutBaseline := baseProject(nil)
+	delete(withoutBaseline, sub+"/.redgreen-baseline.json")
 	cases := map[string]struct {
 		head map[string]string
 		want map[string]string // expected .redgreen and baseline under sub/app
@@ -213,6 +234,7 @@ func TestActionPullRequestUsesBaseSavedTests(t *testing.T) {
 				sub + "/.redgreen/tests/b.sh": "touch marker\n",
 			}),
 		},
+		"deleted baseline": {head: withoutBaseline},
 		"edited baseline": {
 			head: baseProject(map[string]string{
 				sub + "/.redgreen-baseline.json": `{"accepted":[{"id":"f1"}]}` + "\n",
@@ -354,6 +376,9 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 			env := []string{
 				"PATH=" + os.Getenv("PATH"),
 				"HOME=/home/runner",
+				"DOCKER_HOST=tcp://docker:2376",
+				"DOCKER_TLS_VERIFY=1",
+				"DOCKER_CERT_PATH=/certs/client",
 				"ACTIONS_RUNTIME_TOKEN=runtime-secret",
 				"GITHUB_TOKEN=token-secret",
 				"INPUT_PATH=.",
@@ -376,6 +401,11 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 			}
 			if !strings.Contains(string(envData), "HOME=/home/runner") || !strings.Contains(string(envData), "PATH=") {
 				t.Fatalf("PATH or HOME missing:\n%s", envData)
+			}
+			for _, docker := range []string{"DOCKER_HOST=tcp://docker:2376", "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH=/certs/client"} {
+				if !strings.Contains(string(envData), docker) {
+					t.Fatalf("%s missing:\n%s", docker, envData)
+				}
 			}
 			if args, _ := os.ReadFile(argsFile); string(args) != tc.wantArgs {
 				t.Fatalf("args = %q, want %q", args, tc.wantArgs)
@@ -493,5 +523,22 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 				t.Fatal("the report in the checked directory changed")
 			}
 		})
+	}
+}
+
+func TestActionOnlyReportsAnExitCodeWhenCheckRan(t *testing.T) {
+	step := actionStep(t, "Fail with redgreen's exit code")
+	for code, want := range map[string]int{"": 0, "0": 0, "1": 1, "2": 2} {
+		out, err := runStep(t, step, t.TempDir(), []string{"CHECK_EXIT=" + code})
+		if want == 0 {
+			if err != nil || len(out) != 0 {
+				t.Errorf("CHECK_EXIT=%q: expected silent success, got %v, %s", code, err, out)
+			}
+			continue
+		}
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != want || !strings.Contains(string(out), "redgreen check exited with "+code) {
+			t.Errorf("CHECK_EXIT=%q: got %v, %s", code, err, out)
+		}
 	}
 }

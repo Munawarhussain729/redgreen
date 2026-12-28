@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/locktest"
 	"github.com/Munawarhussain729/redgreen/internal/locktest/generator"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
@@ -25,13 +27,13 @@ type lockSummary struct {
 func (s *lockSummary) text() string {
 	var b strings.Builder
 	for _, sv := range s.Saved {
-		fmt.Fprintf(&b, "%s %s %s\n", sv.State, sv.FindingID, sv.Path)
+		fmt.Fprintf(&b, "%s %s %s\n", sv.State, scrub.Line(sv.FindingID), scrub.Line(sv.Path))
 	}
 	for _, r := range s.Rejected {
-		fmt.Fprintf(&b, "rejected %s %s: %s\n", r.FindingID, r.Path, r.Reason)
+		fmt.Fprintf(&b, "rejected %s %s: %s\n", scrub.Line(r.FindingID), scrub.Line(r.Path), scrub.Line(r.Reason))
 	}
 	for _, f := range s.Failed {
-		fmt.Fprintf(&b, "failed %s %s: %s\n", f.FindingID, f.Path, f.Reason)
+		fmt.Fprintf(&b, "failed %s %s: %s\n", scrub.Line(f.FindingID), scrub.Line(f.Path), scrub.Line(f.Reason))
 	}
 	if b.Len() == 0 {
 		return "no tests saved"
@@ -68,18 +70,18 @@ func runLock(ctx context.Context, args []string) int {
 	}
 	s, err := lockDir(ctx, dir, verify)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "lock:", err)
+		fmt.Fprintln(os.Stderr, "lock:", scrub.Line(err.Error()))
 		return 1
 	}
 
 	for _, sv := range s.Saved {
-		fmt.Printf("%s %s %s\n", sv.State, sv.FindingID, sv.Path)
+		fmt.Printf("%s %s %s\n", sv.State, scrub.Line(sv.FindingID), scrub.Line(sv.Path))
 	}
 	for _, r := range s.Rejected {
-		fmt.Fprintf(os.Stderr, "rejected %s %s: %s\n", r.FindingID, r.Path, r.Reason)
+		fmt.Fprintf(os.Stderr, "rejected %s %s: %s\n", scrub.Line(r.FindingID), scrub.Line(r.Path), scrub.Line(r.Reason))
 	}
 	for _, f := range s.Failed {
-		fmt.Fprintf(os.Stderr, "failed %s %s: %s\n", f.FindingID, f.Path, f.Reason)
+		fmt.Fprintf(os.Stderr, "failed %s %s: %s\n", scrub.Line(f.FindingID), scrub.Line(f.Path), scrub.Line(f.Reason))
 	}
 	if len(s.Failed) > 0 {
 		fmt.Fprintf(os.Stderr, "lock: %d finding(s) could not be locked\n", len(s.Failed))

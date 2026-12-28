@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
@@ -71,6 +72,9 @@ func (c *Cache) LoadFresh(commit, tool, version, digest string, now time.Time, m
 	return found, true
 }
 
+// Match only names produced by path, including tools with hyphens in their names.
+var cacheEntryName = regexp.MustCompile(`^(.+)-[0-9a-f]{32}\.sarif$`)
+
 // Store writes findings as SARIF so the cache round-trips through the
 // same parser as live output.
 func (c *Cache) Store(commit, tool, version, digest string, found []finding.Finding) error {
@@ -81,7 +85,22 @@ func (c *Cache) Store(commit, tool, version, digest string, found []finding.Find
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(c.path(commit, tool, version, digest), data, 0o644)
+	// Snapshot first so concurrent stores of new keys cannot prune each other.
+	// Cleanup is best-effort and only follows a successful write.
+	entries, _ := os.ReadDir(c.dir)
+	path := c.path(commit, tool, version, digest)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || entry.Name() == filepath.Base(path) {
+			continue
+		}
+		if match := cacheEntryName.FindStringSubmatch(entry.Name()); match != nil && match[1] == tool {
+			_ = os.Remove(filepath.Join(c.dir, entry.Name()))
+		}
+	}
+	return nil
 }
 
 func (c *Cache) path(commit, tool, version, digest string) string {

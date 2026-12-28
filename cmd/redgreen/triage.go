@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/adapter"
 	"github.com/Munawarhussain729/redgreen/internal/adapter/claude"
 	"github.com/Munawarhussain729/redgreen/internal/adapter/ollama"
@@ -92,14 +94,14 @@ func runTriage(ctx context.Context, args []string) int {
 	}
 	s, err := triageDir(ctx, fs.Arg(0), *batchSize, *maxCalls, local)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "triage:", err)
+		fmt.Fprintln(os.Stderr, "triage:", scrub.Line(err.Error()))
 		return 1
 	}
 	for _, e := range s.Errors {
-		fmt.Fprintf(os.Stderr, "triage: %s\n", e)
+		fmt.Fprintf(os.Stderr, "triage: %s\n", scrub.Line(e))
 	}
 	if s.AdapterError != "" {
-		fmt.Fprintf(os.Stderr, "triage: %s\n", s.AdapterError)
+		fmt.Fprintf(os.Stderr, "triage: %s\n", scrub.Line(s.AdapterError))
 	}
 	if s.QuotaHit {
 		fmt.Fprintln(os.Stderr, "triage: quota or rate limit reached, saved partial results")

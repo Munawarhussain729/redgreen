@@ -86,7 +86,7 @@ func runCheck(ctx context.Context, args []string) int {
 	}
 	s, err := checkDir(ctx, dir, verify)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "check:", err)
+		fmt.Fprintln(os.Stderr, "check:", scrub.Line(err.Error()))
 		return 2
 	}
 	printCheck(os.Stdout, s)
@@ -327,18 +327,18 @@ func printCheck(w io.Writer, s *checkSummary) {
 	for _, f := range s.Failures {
 		loc := "(no location)"
 		if f.File != "" {
-			loc = f.File
+			loc = scrub.Line(f.File)
 			if f.Line > 0 {
-				loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+				loc = fmt.Sprintf("%s:%d", scrub.Line(f.File), f.Line)
 			}
 		}
-		fmt.Fprintf(w, "  %s  %s  rule=%s  verdict=%s", f.Reason, loc, f.Rule, f.Verdict)
+		fmt.Fprintf(w, "  %s  %s  rule=%s  verdict=%s", f.Reason, loc, scrub.Line(f.Rule), scrub.Line(f.Verdict))
 		if f.Test != "" {
-			fmt.Fprintf(w, "  test=%s", f.Test)
+			fmt.Fprintf(w, "  test=%s", scrub.Line(f.Test))
 		}
 		fmt.Fprintln(w)
 		if f.Evidence != "" {
-			fmt.Fprintf(w, "    evidence: %s\n", f.Evidence)
+			fmt.Fprintf(w, "    evidence: %s\n", scrub.Line(f.Evidence))
 		}
 	}
 	if s.MarkdownPath != "" {

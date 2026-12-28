@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/proof"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
@@ -32,7 +34,7 @@ func runProve(ctx context.Context, args []string) int {
 	}
 	s, err := proveDir(ctx, args[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "prove:", err)
+		fmt.Fprintln(os.Stderr, "prove:", scrub.Line(err.Error()))
 		return 1
 	}
 	fmt.Println(s.text())

@@ -48,7 +48,7 @@ func runReport(_ context.Context, args []string) int {
 	}
 	s, err := reportDir(args[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "report:", err)
+		fmt.Fprintln(os.Stderr, "report:", scrub.Line(err.Error()))
 		return 1
 	}
 	fmt.Println(s.text())

@@ -278,13 +278,7 @@ func judgePackageLockCopies(versions []string, meta depMessage, fixedVersions []
 		fixed := fixedForVersion(v, meta.fixed, fixedVersions)
 		if fixed == "" {
 			if meta.installed != "" && sameVersion(v, meta.installed) {
-				c := lockCopyVerdict{version: v, vulnerable: true}
-				if firstVuln == nil {
-					firstVuln = &c
-				}
-				if meta.installed != "" && sameVersion(v, meta.installed) {
-					return c, true
-				}
+				return lockCopyVerdict{version: v, vulnerable: true}, true
 			}
 			continue
 		}
@@ -466,14 +460,6 @@ func depReproducer(path, pkg, pinned, fixed string, fixedVersions []string) *Rep
 	}
 }
 
-// pinnedVersion reads the package's pinned version out of a manifest or
-// lockfile. The parser is chosen by filename because each ecosystem's
-// format differs.
-func pinnedVersion(data []byte, base, pkg string) (string, bool) {
-	v, found, _ := manifestVersion(data, base, pkg)
-	return v, found
-}
-
 func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
 	switch base {
 	case "go.mod":
@@ -502,27 +488,6 @@ func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
 		return v, ok, ok
 	}
 	return "", false, false
-}
-
-// linePinnedVersion scans field-separated manifest lines (go.sum and
-// go.mod share the "module version" token order) for the package, then
-// returns the first version-shaped field after it.
-func linePinnedVersion(lines []string, pkg string) (string, bool) {
-	for _, ln := range lines {
-		fields := strings.Fields(ln)
-		for i, field := range fields {
-			if field != pkg && !strings.HasSuffix(field, "/"+pkg) {
-				continue
-			}
-			for _, rest := range fields[i+1:] {
-				v := strings.TrimSuffix(rest, "/go.mod")
-				if depVersionish.MatchString(v) {
-					return v, true
-				}
-			}
-		}
-	}
-	return "", false
 }
 
 // goModVersion returns the version go.mod actually builds pkg at. A replace

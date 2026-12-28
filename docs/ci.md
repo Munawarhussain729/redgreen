@@ -12,6 +12,7 @@ complete.
 |---------------|---------|------------------------------------------------------------------------------------------|
 | `path`        | `.`     | Directory to check, relative to the workspace                                            |
 | `verify`      | `true`  | `true` runs the saved lock tests too; `false` passes `--no-verify`. On pull requests the saved tests come from the base branch |
+| `category`    | `redgreen` | SARIF category. Set a different value for each scan (e.g. `api` and `web`) so uploads do not replace one another. |
 | `upload-sarif`| `true`  | Upload the SARIF report to code scanning (needs `security-events: write`)                |
 
 The output `exit-code` holds check's exit code.
@@ -70,8 +71,8 @@ What changes for pull requests:
   checkout, as before.
 - If the base branch has no saved tests, no saved test runs on the pull request. The log says so.
 - The redgreen process gets only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, the Docker settings
-  (`DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CONTEXT`), proxy variables and `XDG_RUNTIME_DIR`.
-  Runner tokens are not passed on.
+  (`DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CONTEXT`, `DOCKER_TLS_VERIFY`,
+  `DOCKER_CERT_PATH`), proxy variables and `XDG_RUNTIME_DIR`. Runner tokens are not passed on.
 - Symbolic links under the base branch's `.redgreen/tests/` are dropped.
 
 What still runs: a base-branch script can read any file in the pull request's checkout, and a

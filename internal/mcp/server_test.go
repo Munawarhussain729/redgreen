@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -415,6 +417,78 @@ func TestCancelRunningTool(t *testing.T) {
 	res := resps[0]["result"].(map[string]any)
 	if res["isError"] != true {
 		t.Fatalf("cancelled call should come back as isError: %v", res)
+	}
+}
+
+func TestServeWaitsForCancelledTool(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer(t, root)
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	cleanup := make(chan struct{})
+	finished := make(chan struct{})
+	var release sync.Once
+	defer release.Do(func() { close(cleanup) })
+	s.Register(Tool{
+		Name: "slow",
+		Run: func(ctx context.Context, _ string, _ json.RawMessage) (Result, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			// Model a tool performing cleanup after cancellation.
+			<-cleanup
+			close(finished)
+			return Result{}, ctx.Err()
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in, writer := io.Pipe()
+	defer in.Close()
+	defer writer.Close()
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, in, &out) }()
+	params, err := json.Marshal(map[string]any{"name": "slow", "arguments": map[string]string{"dir": root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, request("1", "tools/call", string(params))); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool did not start")
+	}
+	cancel()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool did not observe cancellation")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Serve returned before tool cleanup: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release.Do(func() { close(cleanup) })
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Serve returned %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve did not return after tool cleanup")
+	}
+	select {
+	case <-finished:
+	default:
+		t.Fatal("tool had not finished when Serve returned")
+	}
+	if !strings.Contains(out.String(), `"isError":true`) {
+		t.Fatalf("cancelled tool response missing: %s", out.String())
 	}
 }
 

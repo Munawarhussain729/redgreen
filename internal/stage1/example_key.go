@@ -17,9 +17,19 @@ var keyToken = regexp.MustCompile(`[A-Za-z0-9/+=_-]{16,}`)
 // such as AKIAIOSFODNN7EXAMPLE and wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY.
 var publishedExample = regexp.MustCompile(`EXAMPLE(KEY)?$`)
 
+// assignedValue and quotedValue find what else a line could be holding. A short
+// password is under keyToken's length, so it shows up only by its position.
+// The length matches the shortest secret a bundled rule reports. The second
+// group of quotedValue is set when the string names what follows it.
+var (
+	assignedValue = regexp.MustCompile("[=:]\\s*[\"'`]?[^\\s\"'`,;]{8,}")
+	quotedValue   = regexp.MustCompile("(\"[^\"]{8,}\"|'[^']{8,}'|`[^`]{8,}`)(\\s*[:=])?")
+)
+
 // isExampleKeyLine reports whether a line holds only published example keys.
-// Every long token must be one: a single real-looking token on the same line
-// keeps the line in scope, so a real key next to a docs key is still reported.
+// Every long token must be one, and nothing else may be assigned or quoted:
+// any other value keeps the line in scope, so a secret next to a docs key is
+// still reported.
 func isExampleKeyLine(line string) bool {
 	found := false
 	for _, tok := range keyToken.FindAllString(line, -1) {
@@ -29,7 +39,19 @@ func isExampleKeyLine(line string) bool {
 		}
 		return false
 	}
-	return found
+	if !found {
+		return false
+	}
+	rest := keyToken.ReplaceAllString(line, "")
+	if assignedValue.MatchString(rest) {
+		return false
+	}
+	for _, m := range quotedValue.FindAllStringSubmatch(rest, -1) {
+		if m[2] == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // dropExampleKeyFindings removes secret findings whose flagged line holds

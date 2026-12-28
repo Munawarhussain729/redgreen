@@ -13,7 +13,10 @@
   show that the request succeeds, or that middleware outside the file enforces the check, so
   these are never confirmed and get no lock test. Review each one.
   `redgreen sandbox` can replay them in Docker; see above.
-- Published documentation keys (ending in `EXAMPLE` or `EXAMPLEKEY`) are not reported.
+- Published documentation keys (ending in `EXAMPLE` or `EXAMPLEKEY`) are not reported when
+  nothing else on the line is assigned or quoted. A line that also holds a URL or a second
+  setting of 8 characters or more is reported, so that a secret cannot hide beside an example
+  key. Accept a false positive with `redgreen baseline`.
 - Finding ids come from the flagged code, so they survive line moves. Editing that line, renaming
   the file, or adding an identical line above it gives a new id. Ids from 0.5.x do not carry over:
   run `scan`, `prove` and `lock` again after upgrading.
@@ -38,7 +41,11 @@
   and `checkov:skip` cannot hide a finding. Trivy's and
   opengrep's ignore files were not honoured in testing either, so do not rely on them. To accept
   a finding, use the redgreen baseline (`redgreen baseline`).
-  A committed secret under `.redgreen/` is still reported.
+  A committed secret under `.redgreen/` is still reported, with one exception. The second line
+  of a saved secret test, `# secret-regex: <finding ID>`, is skipped when the ID matches the file
+  name, because gitleaks reads the ID as an API key. A 32-character lowercase hex credential
+  used as both the file name and that ID would therefore not be reported, so review new files
+  under `.redgreen/tests/`.
 - `triage` reuses an earlier AI verdict for a finding whose redacted context, model and prompt
   version are unchanged. Verdicts are kept in redgreen's user cache, not in the project, so a
   committed file cannot dismiss a finding. A verdict can outlive a change to code outside the

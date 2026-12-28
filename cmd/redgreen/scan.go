@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
+
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
@@ -49,7 +51,7 @@ func runScan(ctx context.Context, args []string) int {
 	}
 	s, err := scanDir(ctx, args[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "scan:", err)
+		fmt.Fprintln(os.Stderr, "scan:", scrub.Line(err.Error()))
 		return 1
 	}
 	fmt.Println(s.text())
@@ -88,7 +90,7 @@ func scanDir(ctx context.Context, dir string) (*scanSummary, error) {
 
 	unchecked := unlockedManifests(dir)
 	for _, m := range unchecked {
-		fmt.Fprintf(os.Stderr, "warning: %s has no lockfile, so its dependencies were not checked\n", m)
+		fmt.Fprintf(os.Stderr, "warning: %s has no lockfile, so its dependencies were not checked\n", scrub.Line(m))
 	}
 
 	return &scanSummary{

@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 )
@@ -174,4 +175,17 @@ func Finding(f *finding.Finding) {
 // Contains reports whether s holds a value that Snippet would remove.
 func Contains(s string) bool {
 	return Snippet(s) != s
+}
+
+// Line keeps project text on one output line. A file name can hold line breaks,
+// and a CI runner reads "::" at the start of a line, or "##[" anywhere, as a
+// command. Other control characters can rewrite a terminal.
+func Line(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.ReplaceAll(s, "##[", "## [")
 }

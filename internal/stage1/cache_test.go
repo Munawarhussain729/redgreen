@@ -3,6 +3,7 @@ package stage1
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,56 @@ func TestCacheLoadFreshMaxAge(t *testing.T) {
 	}
 	if _, ok := c.LoadFresh("c", "trivy", "v1", "d", now.Add(48*time.Hour), 0); !ok {
 		t.Fatal("unbounded LoadFresh should keep entry")
+	}
+}
+
+func TestCacheStorePrunesOnlySupersededEntries(t *testing.T) {
+	c := NewCache(t.TempDir())
+	for _, tool := range []string{"scan", "scan-extra"} {
+		if err := c.Store("old", tool, "v1", "d", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unrelated := filepath.Join(c.dir, "scan-"+strings.Repeat("x", 32)+".sarif")
+	if err := os.WriteFile(unrelated, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := c.path("directory", "scan", "v1", "d")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Store("new", "scan", "v2", "d", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(c.path("old", "scan", "v1", "d")); !os.IsNotExist(err) {
+		t.Fatalf("superseded entry: stat error = %v, want not found", err)
+	}
+	if _, ok := c.Load("new", "scan", "v2", "d"); !ok {
+		t.Fatal("new entry is missing")
+	}
+	if _, ok := c.Load("old", "scan-extra", "v1", "d"); !ok {
+		t.Fatal("entry for another tool is missing")
+	}
+	for _, p := range []string{unrelated, dir} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("unrelated path removed: %v", err)
+		}
+	}
+}
+
+func TestCacheFailedStoreKeepsPreviousEntry(t *testing.T) {
+	c := NewCache(t.TempDir())
+	if err := c.Store("old", "scan", "v1", "d", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(c.path("new", "scan", "v1", "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store("new", "scan", "v1", "d", nil); err == nil {
+		t.Fatal("expected writing to a directory to fail")
+	}
+	if _, ok := c.Load("old", "scan", "v1", "d"); !ok {
+		t.Fatal("failed write removed the previous entry")
 	}
 }

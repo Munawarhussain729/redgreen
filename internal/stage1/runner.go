@@ -10,11 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +132,7 @@ func (r *Runner) Run(ctx context.Context, dir string) (*Result, error) {
 	for i := range res.Findings {
 		res.Findings[i].Location.Path = normalizePath(res.Findings[i].Location.Path)
 	}
-	res.Findings = dropStateFindings(res.Findings)
+	res.Findings = dropStateFindings(src, res.Findings)
 	res.Findings = dropExampleKeyFindings(src, res.Findings)
 	res.Findings = Dedup(res.Findings)
 	return res, nil
@@ -366,25 +368,55 @@ func collectSARIF(dir string) ([]finding.Finding, int, error) {
 //
 // Secret findings are kept even inside stateDir: a credential committed there
 // is still a credential. The cache under stateDir/cache is redgreen's own
-// scratch data and is always dropped.
+// scratch data and is always dropped, and so is the header line of a saved
+// secret test (see isTestHeader).
 const (
 	stateDir = ".redgreen"
 	cacheDir = stateDir + "/cache"
 )
 
-func dropStateFindings(found []finding.Finding) []finding.Finding {
+func dropStateFindings(src string, found []finding.Finding) []finding.Finding {
 	out := found[:0]
 	for _, f := range found {
 		p := path.Clean(normalizePath(f.Location.Path))
 		if p == cacheDir || strings.HasPrefix(p, cacheDir+"/") {
 			continue
 		}
-		if (p == stateDir || strings.HasPrefix(p, stateDir+"/")) && !isSecret(f) {
+		if (p == stateDir || strings.HasPrefix(p, stateDir+"/")) && (!isSecret(f) || isTestHeader(src, p, f.Location.StartLine)) {
 			continue
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+var secretTestRe = regexp.MustCompile(`^\.redgreen/tests/([0-9a-f]{32})-secret-regex\.sh$`)
+
+// isTestHeader reports whether the finding is on the "# secret-regex: <ID>"
+// line of a saved test. gitleaks reads that ID as an API key. The line must
+// hold the ID from the file name and nothing else, so no other value can hide
+// there.
+func isTestHeader(src, p string, line int) bool {
+	m := secretTestRe.FindStringSubmatch(p)
+	if m == nil || line != 2 {
+		return false
+	}
+	file := filepath.Join(src, filepath.FromSlash(p))
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	// the first two lines are short; the project decides how big the file is
+	data, err := io.ReadAll(io.LimitReader(f, 256))
+	if err != nil {
+		return false
+	}
+	lines := strings.SplitN(string(data), "\n", 3)
+	return len(lines) > 1 && strings.TrimSuffix(lines[1], "\r") == "# secret-regex: "+m[1]
 }
 
 // TreeKey names the state of a scanned tree: its HEAD commit plus the file

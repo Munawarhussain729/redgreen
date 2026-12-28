@@ -143,7 +143,7 @@ func TestDropStateFindingsKeepsSecretsInState(t *testing.T) {
 		{Tool: "gitleaks", RuleID: "generic-api-key", Location: finding.Location{Path: ".redgreen-notes/todo.txt", StartLine: 1}},
 		{Tool: "opengrep", RuleID: "redgreen.injection.sql", Location: finding.Location{Path: "app/db.go", StartLine: 9}},
 	}
-	got := dropStateFindings(found)
+	got := dropStateFindings(t.TempDir(), found)
 	var paths []string
 	for _, f := range got {
 		paths = append(paths, f.Tool+":"+f.Location.Path)
@@ -155,5 +155,47 @@ func TestDropStateFindingsKeepsSecretsInState(t *testing.T) {
 	}
 	if strings.Join(paths, "|") != strings.Join(want, "|") {
 		t.Fatalf("kept %v, want %v", paths, want)
+	}
+}
+
+// A saved secret test names its finding ID in the header, which gitleaks reads
+// as an API key. Only that exact line is redgreen's own; anything else in the
+// folder is still reported.
+func TestDropStateFindingsSkipsOwnSecretTestHeader(t *testing.T) {
+	const id = "8635132a76341eab8cdbc549539ba5bb"
+	own := ".redgreen/tests/" + id + "-secret-regex.sh"
+	header := "#!/bin/sh\n# secret-regex: " + id + "\nset -eu\n"
+	for _, tc := range []struct {
+		name, path, content string
+		line                int
+		kept                bool
+	}{
+		{"own header", own, header, 2, false},
+		{"own header, CRLF", own, strings.ReplaceAll(header, "\n", "\r\n"), 2, false},
+		{"another line of the same file", own, header + "KEY=abc\n", 4, true},
+		{"text after the ID", own, "#!/bin/sh\n# secret-regex: " + id + " KEY=abc\n", 2, true},
+		{"ID differs from file name", own, "#!/bin/sh\n# secret-regex: 0123456789abcdef0123456789abcdef\n", 2, true},
+		{"name is not an ID", ".redgreen/tests/sk_live_abc-secret-regex.sh", "#!/bin/sh\n# secret-regex: sk_live_abc\n", 2, true},
+		{"same file outside the tests folder", ".redgreen/" + id + "-secret-regex.sh", header, 2, true},
+		{"file missing", own, "", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.content != "" {
+				full := filepath.Join(dir, filepath.FromSlash(tc.path))
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(tc.content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := dropStateFindings(dir, []finding.Finding{
+				{Tool: "gitleaks", RuleID: "generic-api-key", Location: finding.Location{Path: tc.path, StartLine: tc.line}},
+			})
+			if kept := len(got) == 1; kept != tc.kept {
+				t.Fatalf("kept = %v, want %v", kept, tc.kept)
+			}
+		})
 	}
 }
