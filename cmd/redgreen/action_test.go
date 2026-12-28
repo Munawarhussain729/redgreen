@@ -387,6 +387,29 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 	}
 }
 
+// pathWithout returns a PATH with links to every command on the current one
+// except the named one, as on a runner that does not have it.
+func pathWithout(t *testing.T, name string) string {
+	t.Helper()
+	bin := t.TempDir()
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Name() == name {
+				continue
+			}
+			// The first command of a name wins, as in a lookup on PATH.
+			if err := os.Symlink(filepath.Join(dir, entry.Name()), filepath.Join(bin, entry.Name())); err != nil && !os.IsExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	return bin
+}
+
 // Code scanning reads the uploaded paths from the repository root, so a scan of
 // a subfolder needs the folder in front of them.
 func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
@@ -399,13 +422,14 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, path string
-		git        bool
+		git, jq    bool
 		want       string
 	}{
-		{"root", ".", true, "cmd/main.go"},
-		{"subfolder", "services/api", true, "services/api/cmd/main.go"},
-		{"subfolder-dot-slash", "./services/api/", true, "services/api/cmd/main.go"},
-		{"no-git", "services/api", false, "cmd/main.go"},
+		{"root", ".", true, true, "cmd/main.go"},
+		{"subfolder", "services/api", true, true, "services/api/cmd/main.go"},
+		{"subfolder-dot-slash", "./services/api/", true, true, "services/api/cmd/main.go"},
+		{"no-git", "services/api", false, true, "cmd/main.go"},
+		{"no-jq", "services/api", true, false, "cmd/main.go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, runnerTemp := t.TempDir(), t.TempDir()
@@ -424,9 +448,13 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(runnerTemp, "redgreen"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
+			path := os.Getenv("PATH")
+			if !tc.jq {
+				path = pathWithout(t, "jq")
+			}
 			output := filepath.Join(runnerTemp, "output.txt")
 			out, err := runStep(t, actionStep(t, "Run redgreen check"), dir, []string{
-				"PATH=" + os.Getenv("PATH"),
+				"PATH=" + path,
 				"INPUT_PATH=" + tc.path,
 				"INPUT_VERIFY=true",
 				"RUNNER_TEMP=" + runnerTemp,
@@ -434,6 +462,9 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatalf("step failed: %v\n%s", err, out)
+			}
+			if warned := bytes.Contains(out, []byte("::warning::")); warned == tc.jq {
+				t.Fatalf("warned = %v, want %v\n%s", warned, !tc.jq, out)
 			}
 
 			outputs, err := os.ReadFile(output)

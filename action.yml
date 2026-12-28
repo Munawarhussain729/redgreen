@@ -176,7 +176,9 @@ runs:
           # The report's paths are relative to the checked directory, but code
           # scanning reads them from the repository root.
           prefix=$(git -C "$INPUT_PATH" rev-parse --show-prefix 2>/dev/null) || prefix=""
-          if [ -n "$prefix" ]; then
+          if [ -n "$prefix" ] && ! command -v jq >/dev/null; then
+            echo "::warning::jq is not installed, so the paths in the SARIF report stay relative to the checked directory and may not match files in code scanning."
+          elif [ -n "$prefix" ]; then
             jq --arg prefix "$prefix" \
               '(.runs[].results[].locations[].physicalLocation.artifactLocation.uri)
                 |= if . == null or . == "" then . else $prefix + . end' \
