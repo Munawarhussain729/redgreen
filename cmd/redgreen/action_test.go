@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/report"
+	"github.com/Munawarhussain729/redgreen/internal/sarif"
 )
 
 // actionStep returns the run script of a step in action.yml, so the tests run
@@ -378,6 +382,84 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 			}
 			if o, _ := os.ReadFile(output); string(o) != "exit-code=1\n" {
 				t.Fatalf("step outputs = %q", o)
+			}
+		})
+	}
+}
+
+// Code scanning reads the uploaded paths from the repository root, so a scan of
+// a subfolder needs the folder in front of them.
+func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
+	report, err := report.SARIF([]finding.Finding{
+		{ID: "f1", RuleID: "r1", Location: finding.Location{Path: "cmd/main.go", StartLine: 3}},
+		{ID: "f2", RuleID: "r2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		git        bool
+		want       string
+	}{
+		{"root", ".", true, "cmd/main.go"},
+		{"subfolder", "services/api", true, "services/api/cmd/main.go"},
+		{"subfolder-dot-slash", "./services/api/", true, "services/api/cmd/main.go"},
+		{"no-git", "services/api", false, "cmd/main.go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, runnerTemp := t.TempDir(), t.TempDir()
+			if tc.git {
+				if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+					t.Fatalf("git init: %v\n%s", err, out)
+				}
+			}
+			state := filepath.Join(dir, tc.path, ".redgreen")
+			if err := os.MkdirAll(state, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(state, "report.sarif"), report, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(runnerTemp, "redgreen"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(runnerTemp, "output.txt")
+			out, err := runStep(t, actionStep(t, "Run redgreen check"), dir, []string{
+				"PATH=" + os.Getenv("PATH"),
+				"INPUT_PATH=" + tc.path,
+				"INPUT_VERIFY=true",
+				"RUNNER_TEMP=" + runnerTemp,
+				"GITHUB_OUTPUT=" + output,
+			})
+			if err != nil {
+				t.Fatalf("step failed: %v\n%s", err, out)
+			}
+
+			outputs, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, file, ok := strings.Cut(strings.TrimSpace(string(outputs)), "sarif-file=")
+			if !ok {
+				t.Fatalf("no sarif-file in step outputs %q", outputs)
+			}
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(dir, file)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uploaded, err := sarif.Parse(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(uploaded) != 2 || uploaded[0].Location.Path != tc.want || uploaded[1].Location.Path != "" {
+				t.Fatalf("uploaded findings = %+v, want path %q and an empty path", uploaded, tc.want)
+			}
+			if kept, _ := os.ReadFile(filepath.Join(state, "report.sarif")); !bytes.Equal(kept, report) {
+				t.Fatal("the report in the checked directory changed")
 			}
 		})
 	}

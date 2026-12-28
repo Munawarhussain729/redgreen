@@ -172,7 +172,18 @@ runs:
         # Only a completed check (0 or 1) wrote these reports. After exit 2 a
         # committed file or symlink could be sitting at the same path.
         if [ "$code" -le 1 ] && [ -f "$INPUT_PATH/.redgreen/report.sarif" ]; then
-          echo "sarif-file=$INPUT_PATH/.redgreen/report.sarif" >> "$GITHUB_OUTPUT"
+          sarif="$INPUT_PATH/.redgreen/report.sarif"
+          # The report's paths are relative to the checked directory, but code
+          # scanning reads them from the repository root.
+          prefix=$(git -C "$INPUT_PATH" rev-parse --show-prefix 2>/dev/null) || prefix=""
+          if [ -n "$prefix" ]; then
+            jq --arg prefix "$prefix" \
+              '(.runs[].results[].locations[].physicalLocation.artifactLocation.uri)
+                |= if . == null or . == "" then . else $prefix + . end' \
+              "$sarif" > "$RUNNER_TEMP/redgreen-report.sarif"
+            sarif="$RUNNER_TEMP/redgreen-report.sarif"
+          fi
+          echo "sarif-file=$sarif" >> "$GITHUB_OUTPUT"
         fi
 
     - name: Upload SARIF to code scanning
