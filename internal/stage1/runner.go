@@ -48,7 +48,7 @@ type Runner struct {
 	cache  *Cache
 	tools  []toolSpec
 	// toolTimeout bounds image lookup/pull, rule preparation and each scan.
-	toolTimeout time.Duration
+	toolTimeout func(name string) time.Duration
 	// commitHash resolves the scan target's HEAD; overridable in tests.
 	commitHash func(dir string) string
 	// fetchRegistry and now let tests stand in for the network and the clock
@@ -62,7 +62,7 @@ func NewRunner(d DockerClient, c *Cache) *Runner {
 		docker:        d,
 		cache:         c,
 		tools:         tools,
-		toolTimeout:   defaultToolTimeout,
+		toolTimeout:   func(string) time.Duration { return defaultToolTimeout },
 		commitHash:    gitHead,
 		fetchRegistry: fetchRegistryRules,
 		now:           time.Now,
@@ -156,7 +156,7 @@ type toolOutcome struct {
 
 // runTool returns the tool's findings; the error is the skip reason.
 func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([]finding.Finding, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.toolTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.toolTimeout(t.name))
 	defer cancel()
 
 	fs, err := r.runToolWithContext(ctx, t, src, commit)

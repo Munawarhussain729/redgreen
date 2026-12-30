@@ -77,8 +77,16 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 		{name: "toola", image: image},
 		{name: "toolb", image: other},
 	})
-	r.toolTimeout = 50 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// Allow time for toola to write its partial report before it stalls.
+	// Only toola should have to meet the short deadline.
+	normalTimeout := r.toolTimeout
+	r.toolTimeout = func(name string) time.Duration {
+		if name == "toola" {
+			return 2 * time.Second
+		}
+		return normalTimeout(name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	r.docker = deadlineDocker{
 		fakeDocker: f,
@@ -99,6 +107,9 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if ctx.Err() != nil {
+		t.Fatal("scan waited for the caller's deadline, not the per-tool limit")
+	}
 	if len(result.Skipped) != 1 || result.Skipped[0].Tool != "toola" ||
 		!strings.Contains(result.Skipped[0].Reason, "toola timed out") {
 		t.Fatalf("timed out scanner not correctly skipped: %+v", result)
@@ -108,7 +119,7 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 	}
 	// A fresh context and healthy Docker should rerun only the failed tool.
 	r.docker = f
-	r.toolTimeout = defaultToolTimeout
+	r.toolTimeout = normalTimeout
 	retry, err := r.Run(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +133,7 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 func TestRunnerTimesOutImageLookup(t *testing.T) {
 	f := &fakeDocker{}
 	r, _ := newTestRunner(t, f, []toolSpec{{name: "toola", image: "img/a:v1"}})
-	r.toolTimeout = 50 * time.Millisecond
+	r.toolTimeout = func(string) time.Duration { return 50 * time.Millisecond }
 	var runCalled bool
 	r.docker = deadlineDocker{
 		fakeDocker: f,
