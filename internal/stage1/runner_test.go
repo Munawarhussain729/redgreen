@@ -1,10 +1,12 @@
 package stage1
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -234,6 +236,43 @@ func TestRunnerCleanScanIsNotSkipped(t *testing.T) {
 	}
 	if len(res.Skipped) != 0 {
 		t.Errorf("Skipped = %v, want none", res.Skipped)
+	}
+}
+
+func TestCollectSARIFSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	valid := []byte(`{"version":"2.1.0","runs":[]}`)
+	const limit = 128
+	exact := append(append([]byte(nil), valid...), bytes.Repeat([]byte(" "), limit-len(valid))...)
+	if err := os.WriteFile(filepath.Join(dir, "exact.sarif"), exact, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, parsed, err := collectSARIF(dir, limit)
+	if err != nil || parsed != 1 {
+		t.Fatalf("exact limit: parsed=%d err=%v", parsed, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "exact.sarif"), append(exact, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, parsed, err = collectSARIF(dir, limit)
+	if err == nil || parsed != 0 || !strings.Contains(err.Error(), "128 bytes") {
+		t.Fatalf("over limit: parsed=%d err=%v", parsed, err)
+	}
+}
+
+func TestRunnerSkipsOversizedReport(t *testing.T) {
+	fake := &fakeDocker{
+		digests: map[string]string{"img/a:v1": "sha256:a"},
+		reports: map[string]string{"img/a:v1": toolAReport},
+	}
+	r, _ := newTestRunner(t, fake, []toolSpec{{name: "toola", image: "img/a:v1"}})
+	r.reportLimit = 32
+	res, err := r.Run(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Ran) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "32 bytes") {
+		t.Fatalf("result = %+v", res)
 	}
 }
 

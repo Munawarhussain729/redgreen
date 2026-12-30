@@ -195,7 +195,7 @@ func TestLiveRedgreenRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opengrep run: %v", err)
 	}
-	fs, parsed, err := collectSARIF(out)
+	fs, parsed, err := collectSARIF(out, maxSARIFReportSize)
 	if err != nil || parsed == 0 {
 		t.Fatalf("no SARIF from opengrep: %v", err)
 	}

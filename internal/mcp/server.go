@@ -36,6 +36,8 @@ const (
 	codeInternal       = -32603
 )
 
+const maxRequestLineSize = 4 << 20
+
 // Result is what a tool produces: a short human summary plus
 // structured data for the client.
 type Result struct {
@@ -103,15 +105,19 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out = out
 	s.mu.Unlock()
 
-	lines := make(chan []byte)
+	type inputLine struct {
+		data      []byte
+		oversized bool
+	}
+	lines := make(chan inputLine)
 	readErr := make(chan error, 1)
 	go func() {
 		r := bufio.NewReader(in)
 		for {
-			line, err := r.ReadBytes('\n')
-			if msg := bytes.TrimSpace(line); len(msg) > 0 {
+			line, oversized, err := readRequestLine(r, maxRequestLineSize)
+			if oversized || len(bytes.TrimSpace(line)) > 0 {
 				select {
-				case lines <- msg:
+				case lines <- inputLine{data: bytes.TrimSpace(line), oversized: oversized}:
 				case <-ctx.Done():
 					readErr <- ctx.Err()
 					return
@@ -142,7 +148,32 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			return err
 		case line := <-lines:
-			s.handle(ctx, line)
+			if line.oversized {
+				s.write(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{Code: codeInvalidRequest, Message: fmt.Sprintf("request line exceeds size limit of %d bytes", maxRequestLineSize)}})
+			} else {
+				s.handle(ctx, line.data)
+			}
+		}
+	}
+}
+
+// readRequestLine stores at most limit bytes and drains an oversized line
+// through its newline so the next request can still be handled.
+func readRequestLine(r *bufio.Reader, limit int) ([]byte, bool, error) {
+	line := make([]byte, 0, min(limit, 4096))
+	oversized := false
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			return line, oversized, err
+		}
+		if b == '\n' {
+			return line, oversized, nil
+		}
+		if len(line) < limit {
+			line = append(line, b)
+		} else {
+			oversized = true
 		}
 	}
 }
