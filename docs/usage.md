@@ -25,6 +25,10 @@ to run if `.redgreen` or anything inside it is a symlink.
 
 ## Baseline and check
 
+`scan`, `baseline`, and `check` accept `--scanner-timeout duration` (for example,
+`--scanner-timeout 20m`) to raise the per-scanner limit from its 10-minute default. The same
+flag is available on `mcp` for its scan and check tools. Values must be positive Go durations.
+
 `redgreen baseline <dir>` scans the project and writes `.redgreen-baseline.json` at its root.
 Commit that file. It lists each finding by id, rule and path, never by snippet or value.
 Running it again keeps the `suppress` list. A suppression needs a reason:

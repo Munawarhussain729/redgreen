@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
 	"github.com/Munawarhussain729/redgreen/internal/mcp"
+	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
 func runMCP(ctx context.Context, args []string) int {
@@ -18,11 +20,12 @@ func runMCP(ctx context.Context, args []string) int {
 	root := fs.String("root", "", "only allow tools on directories under this root (default: working directory)")
 	allowTriage := fs.Bool("allow-triage", false, "also serve redgreen_triage, which sends redacted findings to an AI CLI")
 	allowVerify := fs.Bool("allow-verify", false, "also serve redgreen_verify, which runs the shell scripts in the project's .redgreen/tests/")
+	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-verify]")
+	if fs.NArg() != 0 || *timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-verify] [--scanner-timeout duration]")
 		return 2
 	}
 	base := *root
@@ -40,7 +43,7 @@ func runMCP(ctx context.Context, args []string) int {
 		fmt.Fprintln(os.Stderr, "mcp:", scrub.Line(err.Error()))
 		return 1
 	}
-	tools := mcpTools(*allowTriage, *allowVerify)
+	tools := mcpTools(*allowTriage, *allowVerify, *timeout)
 	for _, t := range tools {
 		srv.Register(t)
 	}
@@ -54,12 +57,12 @@ func runMCP(ctx context.Context, args []string) int {
 	return 0
 }
 
-func mcpTools(allowTriage, allowVerify bool) []mcp.Tool {
+func mcpTools(allowTriage, allowVerify bool, timeout time.Duration) []mcp.Tool {
 	tools := []mcp.Tool{
 		{
 			Name:        "redgreen_scan",
 			Description: "run the scanners and write .redgreen/findings.sarif",
-			Run:         toolScan,
+			Run:         toolScan(timeout),
 		},
 		{
 			Name:        "redgreen_prove",
@@ -85,7 +88,7 @@ func mcpTools(allowTriage, allowVerify bool) []mcp.Tool {
 		}, mcp.Tool{
 			Name:        "redgreen_check",
 			Description: "scan, prove and run the saved tests, then judge against .redgreen-baseline.json; pass=false lists new findings and still-red tests (file, line, verdict, evidence); done when pass is true",
-			Run:         toolCheck,
+			Run:         toolCheck(timeout),
 		})
 	}
 	if allowTriage {
@@ -98,12 +101,14 @@ func mcpTools(allowTriage, allowVerify bool) []mcp.Tool {
 	return tools
 }
 
-func toolScan(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
-	s, err := scanDir(ctx, dir)
-	if err != nil {
-		return mcp.Result{}, err
+func toolScan(timeout time.Duration) func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+	return func(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+		s, err := scanDirWithTimeout(ctx, dir, timeout)
+		if err != nil {
+			return mcp.Result{}, err
+		}
+		return mcp.Result{Text: s.text(), Structured: s}, nil
 	}
-	return mcp.Result{Text: s.text(), Structured: s}, nil
 }
 
 func toolProve(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
@@ -130,12 +135,14 @@ func toolVerify(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result,
 	return mcp.Result{Text: s.text(), Structured: s}, nil
 }
 
-func toolCheck(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
-	s, err := checkDir(ctx, dir, true)
-	if err != nil {
-		return mcp.Result{}, err
+func toolCheck(timeout time.Duration) func(context.Context, string, json.RawMessage) (mcp.Result, error) {
+	return func(ctx context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
+		s, err := checkDirWithTimeout(ctx, dir, true, timeout)
+		if err != nil {
+			return mcp.Result{}, err
+		}
+		return mcp.Result{Text: s.text(), Structured: s}, nil
 	}
-	return mcp.Result{Text: s.text(), Structured: s}, nil
 }
 
 func toolReport(_ context.Context, dir string, _ json.RawMessage) (mcp.Result, error) {
