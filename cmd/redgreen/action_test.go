@@ -462,6 +462,9 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 		{"no-jq", "services/api", true, false, "cmd/main.go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if _, err := exec.LookPath("jq"); tc.jq && err != nil {
+				t.Skip("jq is not installed")
+			}
 			dir, runnerTemp := t.TempDir(), t.TempDir()
 			if tc.git {
 				if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
