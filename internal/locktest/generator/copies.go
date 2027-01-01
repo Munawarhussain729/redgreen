@@ -135,7 +135,7 @@ fi
 	args := `awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" -v fixed_versions="$fixed_versions" '`
 	var rules string
 	switch base {
-	case "package-lock.json":
+	case "package-lock.json", "npm-shrinkwrap.json":
 		b.WriteString(`sed 's/[{,]/&\
 /g' "$file" | ` + args + "\n")
 		rules = packageLockRules
@@ -151,7 +151,7 @@ fi
 	}
 	// a CRLF lockfile must read like any other
 	b.WriteString("{ sub(/\\r$/, \"\") }\n" + awkCompare + copiesJudge + copiesBegin + rules + "END { exit bad }\n'")
-	if base != "package-lock.json" {
+	if base != "package-lock.json" && base != "npm-shrinkwrap.json" {
 		b.WriteString(` "$file"`)
 	}
 	b.WriteString("\necho fixed\n")

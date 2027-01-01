@@ -26,6 +26,7 @@ func TestDepSupports(t *testing.T) {
 		{depFinding("trivy", "go.sum", ""), true},
 		{depFinding("osv-scanner", "go.mod", ""), true},
 		{depFinding("trivy", "package-lock.json", ""), true},
+		{depFinding("trivy", "npm-shrinkwrap.json", ""), true},
 		{depFinding("trivy", "requirements.txt", ""), true},
 		{depFinding("trivy", "Dockerfile", ""), false},
 		{depFinding("checkov", "go.mod", ""), false},
@@ -102,6 +103,12 @@ func TestDepProve(t *testing.T) {
 		{
 			name: "package-lock below fixed",
 			path: "package-lock.json", content: []string{pkglock},
+			msg:     "Package: lodash\nInstalled Version: 4.17.20\nFixed Version: 4.17.21",
+			verdict: VerdictConfirmed, wantReproRange: "0..4.17.20",
+		},
+		{
+			name: "npm-shrinkwrap below fixed",
+			path: "npm-shrinkwrap.json", content: []string{pkglock},
 			msg:     "Package: lodash\nInstalled Version: 4.17.20\nFixed Version: 4.17.21",
 			verdict: VerdictConfirmed, wantReproRange: "0..4.17.20",
 		},
