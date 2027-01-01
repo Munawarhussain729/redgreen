@@ -131,6 +131,10 @@ func copiesScript(base string) string {
   echo "$file not found; the pin cannot be checked" >&2
   exit 1
 fi
+if [ ! -r "$file" ]; then
+  echo "$file cannot be read; the pin cannot be checked" >&2
+  exit 1
+fi
 `)
 	args := `awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" -v fixed_versions="$fixed_versions" '`
 	var rules string

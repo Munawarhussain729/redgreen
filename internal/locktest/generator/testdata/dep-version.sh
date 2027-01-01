@@ -21,7 +21,7 @@ function normpkg(s, t) { t = lower(trim(s)); gsub(/[\._-]+/, "-", t); return t }
 function ver(s, t) {
   t = s
   gsub(/^[^0-9]*/, "", t)
-  if (match(t, /[0-9]+(\.[0-9]+)*[0-9A-Za-z.\-+]*/)) return substr(t, RSTART, RLENGTH)
+  if (match(t, /[0-9]+(\.[0-9]+)*[0-9A-Za-z.+-]*/)) return substr(t, RSTART, RLENGTH)
   return ""
 }
 function ispre(t) { return (t ~ /^-/ || t ~ /^(a|b|c|rc|alpha|beta|pre|preview|dev)[0-9]/) }
@@ -202,7 +202,10 @@ END {
   if (depver != "") { print depver; exit }
   if (best != "") print best
 }
-' "$ver_file" || true)
+' "$ver_file") || {
+  echo "awk could not read the pinned version from $ver_file" >&2
+  exit 2
+}
 if [ "$ver" = "local" ]; then
   echo "$pkg is replaced by a local path; its version cannot be checked" >&2
   exit 1

@@ -1,8 +1,8 @@
 name: redgreen check
-description: >-
-  Run redgreen check on a directory, upload the SARIF report to code scanning,
-  add the Markdown report to the job summary, and fail with redgreen's exit code
-  (0 pass, 1 new or still-red findings, 2 could not complete).
+description: Find security issues, prove they are real, and fail the build on new ones.
+branding:
+  icon: shield
+  color: green
 
 inputs:
   path:
