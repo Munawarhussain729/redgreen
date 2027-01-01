@@ -383,6 +383,7 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 				"GITHUB_TOKEN=token-secret",
 				"INPUT_PATH=.",
 				"INPUT_VERIFY=" + tc.verify,
+				"INPUT_UPLOAD_SARIF=true",
 				"RUNNER_TEMP=" + runnerTemp,
 				"GITHUB_OUTPUT=" + output,
 			}
@@ -394,9 +395,9 @@ func TestActionRunStepScrubsEnvironment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, secret := range []string{"ACTIONS_RUNTIME_TOKEN", "GITHUB_TOKEN", "runtime-secret", "token-secret"} {
-				if strings.Contains(string(envData), secret) {
-					t.Fatalf("redgreen received %s:\n%s", secret, envData)
+			for _, excluded := range []string{"ACTIONS_RUNTIME_TOKEN", "GITHUB_TOKEN", "runtime-secret", "token-secret", "INPUT_UPLOAD_SARIF"} {
+				if strings.Contains(string(envData), excluded) {
+					t.Fatalf("redgreen received %s:\n%s", excluded, envData)
 				}
 			}
 			if !strings.Contains(string(envData), "HOME=/home/runner") || !strings.Contains(string(envData), "PATH=") {
@@ -428,7 +429,7 @@ func pathWithout(t *testing.T, name string) string {
 			continue
 		}
 		for _, entry := range entries {
-			if entry.Name() == name {
+			if entry.Name() == name || entry.Name() == name+".exe" {
 				continue
 			}
 			// The first command of a name wins, as in a lookup on PATH.
@@ -450,26 +451,33 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const sub = "services/api"
 	for _, tc := range []struct {
-		name, path string
-		git, jq    bool
-		want       string
+		name, path, repo string
+		code             string
+		noJQ, failJQ     bool
+		disableUpload    bool
+		rewrite, warn    bool
 	}{
-		{"root", ".", true, true, "cmd/main.go"},
-		{"subfolder", "services/api", true, true, "services/api/cmd/main.go"},
-		{"subfolder-dot-slash", "./services/api/", true, true, "services/api/cmd/main.go"},
-		{"no-git", "services/api", false, true, "cmd/main.go"},
-		{"no-jq", "services/api", true, false, "cmd/main.go"},
+		{name: "root", path: ".", repo: ".", code: "1"},
+		{name: "root-dot-slash", path: "./", repo: ".", code: "0"},
+		{name: "subfolder", path: sub, repo: ".", code: "1", rewrite: true},
+		{name: "subfolder-dot-slash", path: "./services/api/", repo: ".", code: "1", rewrite: true},
+		{name: "no-git", path: sub, code: "1", warn: true},
+		{name: "nested-repo", path: sub, repo: sub, code: "1", warn: true},
+		{name: "no-jq", path: sub, repo: ".", code: "1", noJQ: true, warn: true},
+		{name: "jq-fails", path: sub, repo: ".", code: "0", failJQ: true, warn: true},
+		{name: "jq-fails-with-findings", path: sub, repo: ".", code: "1", failJQ: true, warn: true},
+		{name: "upload-disabled", path: sub, repo: ".", code: "1", disableUpload: true},
+		{name: "upload-disabled-no-jq", path: sub, repo: ".", code: "1", disableUpload: true, noJQ: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := exec.LookPath("jq"); tc.jq && err != nil {
+			if _, err := exec.LookPath("jq"); tc.rewrite && err != nil {
 				t.Skip("jq is not installed")
 			}
 			dir, runnerTemp := t.TempDir(), t.TempDir()
-			if tc.git {
-				if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-					t.Fatalf("git init: %v\n%s", err, out)
-				}
+			if tc.repo != "" {
+				gitIn(t, dir, "init", "-q", tc.repo)
 			}
 			state := filepath.Join(dir, tc.path, ".redgreen")
 			if err := os.MkdirAll(state, 0o755); err != nil {
@@ -478,35 +486,51 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(state, "report.sarif"), report, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(runnerTemp, "redgreen"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(runnerTemp, "redgreen"), []byte("#!/bin/sh\nexit "+tc.code+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
+			step := actionStep(t, "Run redgreen check")
 			path := os.Getenv("PATH")
-			if !tc.jq {
+			if tc.noJQ {
 				path = pathWithout(t, "jq")
+			} else if tc.failJQ {
+				step = "jq() { echo partial; return 5; }\n" + step
+			}
+			upload := "true"
+			if tc.disableUpload {
+				upload = "false"
 			}
 			output := filepath.Join(runnerTemp, "output.txt")
-			out, err := runStep(t, actionStep(t, "Run redgreen check"), dir, []string{
+			out, err := runStep(t, step, dir, []string{
 				"PATH=" + path,
 				"INPUT_PATH=" + tc.path,
 				"INPUT_VERIFY=true",
+				"INPUT_UPLOAD_SARIF=" + upload,
 				"RUNNER_TEMP=" + runnerTemp,
 				"GITHUB_OUTPUT=" + output,
 			})
 			if err != nil {
 				t.Fatalf("step failed: %v\n%s", err, out)
 			}
-			if warned := bytes.Contains(out, []byte("::warning::")); warned == tc.jq {
-				t.Fatalf("warned = %v, want %v\n%s", warned, !tc.jq, out)
+			if warned := bytes.Contains(out, []byte("::warning::")); warned != tc.warn {
+				t.Fatalf("warned = %v, want %v\n%s", warned, tc.warn, out)
 			}
 
 			outputs, err := os.ReadFile(output)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, file, ok := strings.Cut(strings.TrimSpace(string(outputs)), "sarif-file=")
-			if !ok {
-				t.Fatalf("no sarif-file in step outputs %q", outputs)
+			file := tc.path + "/.redgreen/report.sarif"
+			want := "cmd/main.go"
+			if tc.rewrite {
+				file = runnerTemp + "/redgreen-report.sarif"
+				want = sub + "/" + want
+			}
+			if expected := "exit-code=" + tc.code + "\nsarif-file=" + file + "\n"; string(outputs) != expected {
+				t.Fatalf("step outputs = %q, want %q", outputs, expected)
+			}
+			if _, err := os.Stat(filepath.Join(runnerTemp, "redgreen-report.sarif")); tc.disableUpload && !os.IsNotExist(err) {
+				t.Fatal("rewrote the report with uploads disabled")
 			}
 			if !filepath.IsAbs(file) {
 				file = filepath.Join(dir, file)
@@ -519,8 +543,8 @@ func TestActionRunStepSARIFPathsStartAtRepositoryRoot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(uploaded) != 2 || uploaded[0].Location.Path != tc.want || uploaded[1].Location.Path != "" {
-				t.Fatalf("uploaded findings = %+v, want path %q and an empty path", uploaded, tc.want)
+			if len(uploaded) != 2 || uploaded[0].Location.Path != want || uploaded[1].Location.Path != "" {
+				t.Fatalf("uploaded findings = %+v, want path %q and an empty path", uploaded, want)
 			}
 			if kept, _ := os.ReadFile(filepath.Join(state, "report.sarif")); !bytes.Equal(kept, report) {
 				t.Fatal("the report in the checked directory changed")
