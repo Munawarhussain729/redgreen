@@ -29,6 +29,7 @@ func TestRunnerSetsScannerDeadline(t *testing.T) {
 		reports: map[string]string{"img/a:v1": toolAReport},
 	}
 	r, _ := newTestRunner(t, f, []toolSpec{{name: "toola", image: "img/a:v1"}})
+	r.SetToolTimeout(3 * time.Minute)
 	var imageDeadline, runDeadline time.Time
 	r.docker = deadlineDocker{
 		fakeDocker: f,
@@ -62,6 +63,9 @@ func TestRunnerSetsScannerDeadline(t *testing.T) {
 	if time.Until(runDeadline) <= 0 {
 		t.Fatal("scanner deadline must be in the future")
 	}
+	if remaining := time.Until(runDeadline); remaining < 2*time.Minute || remaining > 3*time.Minute {
+		t.Fatalf("configured scanner timeout not applied: %s", remaining)
+	}
 }
 
 // A timed out scan must be skipped even if it wrote a parseable finding.
@@ -77,15 +81,10 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 		{name: "toola", image: image},
 		{name: "toolb", image: other},
 	})
-	// Allow time for toola to write its partial report before it stalls.
-	// Only toola should have to meet the short deadline.
-	normalTimeout := r.toolTimeout
-	r.toolTimeout = func(name string) time.Duration {
-		if name == "toola" {
-			return 2 * time.Second
-		}
-		return normalTimeout(name)
-	}
+	// Only the scanner that hangs gets the short limit. The healthy one keeps
+	// the full budget, so a slow runner cannot time it out as well.
+	r.toolTimeout = 3 * time.Minute
+	r.toolTimeouts = map[string]time.Duration{"toola": 2 * time.Second}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	r.docker = deadlineDocker{
@@ -119,7 +118,8 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 	}
 	// A fresh context and healthy Docker should rerun only the failed tool.
 	r.docker = f
-	r.toolTimeout = normalTimeout
+	r.toolTimeouts = nil
+	r.toolTimeout = DefaultToolTimeout
 	retry, err := r.Run(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestRunnerTimeoutDoesNotCachePartialReport(t *testing.T) {
 func TestRunnerTimesOutImageLookup(t *testing.T) {
 	f := &fakeDocker{}
 	r, _ := newTestRunner(t, f, []toolSpec{{name: "toola", image: "img/a:v1"}})
-	r.toolTimeout = func(string) time.Duration { return 50 * time.Millisecond }
+	r.toolTimeouts = map[string]time.Duration{"toola": 50 * time.Millisecond}
 	var runCalled bool
 	r.docker = deadlineDocker{
 		fakeDocker: f,
@@ -159,6 +159,27 @@ func TestRunnerTimesOutImageLookup(t *testing.T) {
 		!strings.Contains(result.Skipped[0].Reason, "toola timed out") ||
 		len(result.Ran) != 0 || runCalled {
 		t.Fatalf("image timeout not correctly skipped: %+v (run called: %v)", result, runCalled)
+	}
+}
+
+func TestRunnerTimeoutMessageSuggestsFlag(t *testing.T) {
+	f := &fakeDocker{}
+	r, _ := newTestRunner(t, f, []toolSpec{{name: "toola", image: "img/a:v1"}})
+	r.toolTimeout = 20 * time.Millisecond
+	r.docker = deadlineDocker{
+		fakeDocker: f,
+		onDigest: func(ctx context.Context, _ string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+		onRun: f.Run,
+	}
+	result, err := r.Run(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Skipped) != 1 || !strings.Contains(result.Skipped[0].Reason, "--scanner-timeout") {
+		t.Fatalf("timeout message has no flag hint: %+v", result.Skipped)
 	}
 }
 

@@ -12,7 +12,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
+      # Create the draft release, upload its assets and publish it.
       contents: write
+      # Sign the build provenance attestation with the workflow's OIDC identity.
+      id-token: write
+      # Store the attestation for the artifacts.
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
@@ -21,9 +26,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Release binaries come from a fresh build, so no module cache is restored.
+          cache: false
 
       - name: Check tag matches the CLI version
         run: |
@@ -51,11 +58,30 @@ jobs:
           (cd dist && sha256sum ./*.tar.gz > checksums.txt)
           cat dist/checksums.txt
 
-      - name: Attach assets to the release
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+
+      - name: Create the draft release
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
-          fi
-          # No --clobber: published assets are never replaced silently.
+          # A draft can be filled in and published. A published release is immutable,
+          # so a tag that already has one is not rebuilt.
+          state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          case "$state" in
+            missing) gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes ;;
+            true) ;;
+            *) echo "release $TAG is already published and cannot change" >&2; exit 1 ;;
+          esac
+
+      - name: Attach assets to the draft
+        run: |
+          set -euo pipefail
+          # No --clobber: uploaded assets are never replaced silently.
           gh release upload "$TAG" dist/*.tar.gz dist/checksums.txt
+
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false

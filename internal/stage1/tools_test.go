@@ -69,3 +69,11 @@ func TestCheckovSkipMarkersAreNeutralized(t *testing.T) {
 		}
 	}
 }
+
+// The digest pin follows the tag; it must not leak into the tool version.
+func TestToolVersionIgnoresDigest(t *testing.T) {
+	spec := toolSpec{image: "aquasec/trivy:0.77.0@sha256:abc"}
+	if got := spec.version(); got != "0.77.0" {
+		t.Errorf("version() = %q, want 0.77.0", got)
+	}
+}

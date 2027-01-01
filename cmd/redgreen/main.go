@@ -12,7 +12,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/progress"
 )
 
-const usage = "usage: redgreen scan <dir> | triage <dir> | prove <dir> | lock [--verify] <dir> | report <dir> | baseline <dir> | check [--no-verify] <dir> | sandbox install|run <dir> | mcp [--root dir] [--allow-triage] [--allow-verify] | version"
+const usage = "usage: redgreen scan [--scanner-timeout duration] <dir> | triage <dir> | prove <dir> | lock [--verify] [--test-timeout duration] <dir> | report <dir> | baseline [--scanner-timeout duration] <dir> | check [--no-verify] [--scanner-timeout duration] [--test-timeout duration] <dir> | sandbox install [--allow-url-dependencies] <dir> | sandbox run <dir> | mcp [--root dir] [--allow-triage] [--allow-verify] [--scanner-timeout duration] [--test-timeout duration] | version"
 
 func main() {
 	if len(os.Args) < 2 {

@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
@@ -46,11 +47,17 @@ func notRunReason(tool string) string {
 }
 
 func runScan(ctx context.Context, args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen scan <dir>")
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	s, err := scanDir(ctx, args[0])
+	if fs.NArg() != 1 || *timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "usage: redgreen scan [--scanner-timeout duration] <dir>")
+		return 2
+	}
+	s, err := scanDirWithTimeout(ctx, fs.Arg(0), *timeout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "scan:", scrub.Line(err.Error()))
 		return 1
@@ -63,6 +70,10 @@ func runScan(ctx context.Context, args []string) int {
 // tool that should have run was skipped, it returns an error and leaves the
 // previous report untouched; both the CLI and the MCP tool go through here.
 func scanDir(ctx context.Context, dir string) (*scanSummary, error) {
+	return scanDirWithTimeout(ctx, dir, stage1.DefaultToolTimeout)
+}
+
+func scanDirWithTimeout(ctx context.Context, dir string, timeout time.Duration) (*scanSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
@@ -70,20 +81,17 @@ func scanDir(ctx context.Context, dir string) (*scanSummary, error) {
 		return nil, fmt.Errorf("scan dir: %w", err)
 	}
 	out := filepath.Join(dir, ".redgreen", "findings.sarif")
-	// Check the daemon once rather than attempting and failing every
-	// scanner's image pull when Docker itself is unavailable.
-	if err := exec.CommandContext(ctx, "docker", "info").Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("%s: Docker is required and must be running; check with `docker info`", incompletePrefix(out))
-	}
-	res, err := stage1.NewRunner(
-		stage1.NewDocker(),
-		stage1.NewCache(dir),
-	).Run(ctx, dir)
+	// The daemon is checked once, by the first scanner that needs it. A scan
+	// served from the cache never touches Docker.
+	docker := stage1.NewDocker()
+	runner := stage1.NewRunner(docker, stage1.NewCache(dir))
+	runner.SetToolTimeout(timeout)
+	res, err := runner.Run(ctx, dir)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Err() == nil && stage1.DaemonErr(docker) != nil {
+		return nil, fmt.Errorf("%s: Docker is required and must be running; check with `docker info`", incompletePrefix(out))
 	}
 	if len(res.Skipped) > 0 {
 		return nil, incompleteError(out, res.Skipped)

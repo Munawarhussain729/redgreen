@@ -59,7 +59,7 @@ func TestAppRunArgsHardening(t *testing.T) {
 }
 
 func TestInstallRunArgsUseDefaultNetworkAndNoScripts(t *testing.T) {
-	args := installRunArgs("n", "/s", "1:1", []string{"sh", "-c", "npm ci --ignore-scripts"})
+	args := installRunArgs("n", "/s", "1:1", "", []string{"sh", "-c", "npm ci --ignore-scripts"})
 	if args[0] != "run" || hasArg(args, "--network") {
 		t.Fatalf("install must be a run on the default network: %v", args)
 	}

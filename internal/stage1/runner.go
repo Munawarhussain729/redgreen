@@ -48,13 +48,17 @@ type Runner struct {
 	cache  *Cache
 	tools  []toolSpec
 	// toolTimeout bounds image lookup/pull, rule preparation and each scan.
-	toolTimeout func(name string) time.Duration
+	toolTimeout time.Duration
+	// toolTimeouts overrides toolTimeout for the named tools. Tests use it
+	// to bound only the scanner meant to hang.
+	toolTimeouts map[string]time.Duration
 	// commitHash resolves the scan target's HEAD; overridable in tests.
 	commitHash func(dir string) string
 	// fetchRegistry and now let tests stand in for the network and the clock
 	// behind the pinned opengrep ruleset, see registry.go.
 	fetchRegistry registryFetch
 	now           func() time.Time
+	reportLimit   int64
 }
 
 func NewRunner(d DockerClient, c *Cache) *Runner {
@@ -62,11 +66,17 @@ func NewRunner(d DockerClient, c *Cache) *Runner {
 		docker:        d,
 		cache:         c,
 		tools:         tools,
-		toolTimeout:   func(string) time.Duration { return defaultToolTimeout },
+		toolTimeout:   DefaultToolTimeout,
 		commitHash:    gitHead,
 		fetchRegistry: fetchRegistryRules,
 		now:           time.Now,
+		reportLimit:   maxSARIFReportSize,
 	}
+}
+
+// SetToolTimeout changes the per-scanner limit, including image pulls and setup.
+func (r *Runner) SetToolTimeout(timeout time.Duration) {
+	r.toolTimeout = timeout
 }
 
 // Run scans dir with every tool and returns the merged result.
@@ -147,7 +157,7 @@ const maxParallelTools = 3
 
 // Allow cold image and vulnerability database downloads as well as a scan.
 // Each scanner gets the full budget after acquiring its parallelism slot.
-const defaultToolTimeout = 10 * time.Minute
+const DefaultToolTimeout = 10 * time.Minute
 
 type toolOutcome struct {
 	findings []finding.Finding
@@ -156,13 +166,17 @@ type toolOutcome struct {
 
 // runTool returns the tool's findings; the error is the skip reason.
 func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([]finding.Finding, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.toolTimeout(t.name))
+	limit := r.toolTimeout
+	if d, ok := r.toolTimeouts[t.name]; ok {
+		limit = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
 	fs, err := r.runToolWithContext(ctx, t, src, commit)
 	switch ctx.Err() {
 	case context.DeadlineExceeded:
-		return nil, fmt.Errorf("%s timed out: %w", t.name, ctx.Err())
+		return nil, fmt.Errorf("%s timed out (raise the limit with --scanner-timeout): %w", t.name, ctx.Err())
 	case context.Canceled:
 		return nil, fmt.Errorf("%s canceled: %w", t.name, ctx.Err())
 	}
@@ -183,14 +197,21 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	if t.rules {
 		version += "+rules." + rulesVersion()
 	}
-	var registryPath string
+	var registryRules []byte
 	if t.registry {
 		path, digest, err := r.pinRegistry(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("registry rules unavailable: %w", err)
 		}
-		registryPath = path
-		version += "+registry." + digest
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("registry rules unavailable: %w", err)
+		}
+		// Only rules for languages in the tree are loaded. The filtered
+		// ruleset's digest joins the key, so a new language reruns the scan.
+		var rulesDigest string
+		registryRules, rulesDigest = filterRegistryRules(body, scanLanguages(src))
+		version += "+registry." + digest + "+languages." + rulesDigest
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -245,7 +266,16 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	}
 	mounts := r.mounts(t, scanSrc, outDir, rulesDir)
 	if t.registry {
-		mounts = append(mounts, Mount{Source: registryPath, Target: registryMount, ReadOnly: true})
+		regDir, err := os.MkdirTemp("", "redgreen-registry-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(regDir)
+		regFile := filepath.Join(regDir, "registry.yaml")
+		if err := os.WriteFile(regFile, registryRules, 0o644); err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, Mount{Source: regFile, Target: registryMount, ReadOnly: true})
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -262,10 +292,19 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	// A canceled or timed-out scanner may have left a readable but incomplete
 	// report. Never treat that as a completed scan or cache it.
 	if err := ctx.Err(); err != nil {
+		if t.name == "trivy" {
+			r.discardTrivyDB()
+		}
 		return nil, err
 	}
+	if t.name == "trivy" && runErr != nil && damagedTrivyDB(runErr) {
+		r.discardTrivyDB()
+	}
 
-	fs, parsed, err := collectSARIF(outDir)
+	fs, parsed, err := collectSARIF(outDir, r.reportLimit)
+	if errors.Is(err, errReportTooLarge) {
+		return nil, err
+	}
 	if len(fs) == 0 {
 		if runErr != nil && t.empty != "" && strings.Contains(runErr.Error(), t.empty) {
 			return nil, nil
@@ -345,6 +384,27 @@ func (r *Runner) trivyDBDir() (string, error) {
 	return filepath.Join(root, "trivy-db"), nil
 }
 
+// damagedTrivyDB reports whether a failed run may have left a bad database:
+// the container was killed (137), or Trivy could not load or fetch it. Other
+// failures keep the database, which is large to download again.
+func damagedTrivyDB(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "exit status 137") || strings.Contains(msg, "DB error")
+}
+
+// discardTrivyDB removes the vulnerability database after a Trivy run was
+// stopped. Trivy may have been killed mid-download, leaving a partial database
+// in the persistent cache. The container is already removed at this point
+// (see cliDocker.Run), so nothing is still writing to it. The next run then
+// downloads the database again. Other cache contents are kept.
+func (r *Runner) discardTrivyDB() {
+	db, err := r.trivyDBDir()
+	if err != nil {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(db, "db"))
+}
+
 // cacheRoot is redgreen's user cache. It never falls back to the scanned
 // project, which the scanners read and an attacker may control.
 func (r *Runner) cacheRoot() (string, error) {
@@ -360,9 +420,31 @@ func (r *Runner) pinRegistry(ctx context.Context) (string, string, error) {
 	return pinRegistryRules(ctx, filepath.Join(root, "opengrep-registry"), r.now(), r.fetchRegistry)
 }
 
+const maxSARIFReportSize int64 = 256 << 20
+
+var errReportTooLarge = errors.New("SARIF report exceeds the size limit")
+
+// readReport reads one report, or fails with errReportTooLarge.
+func readReport(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w of %d bytes", errReportTooLarge, limit)
+	}
+	return data, nil
+}
+
 // collectSARIF parses every *.sarif file a tool dropped in its out dir
-// and reports how many of them parsed.
-func collectSARIF(dir string) ([]finding.Finding, int, error) {
+// and reports how many of them parsed. A report over limit fails the whole
+// tool: its findings are not known, so the scan is not clean.
+func collectSARIF(dir string, limit int64) ([]finding.Finding, int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, 0, err
@@ -374,7 +456,10 @@ func collectSARIF(dir string) ([]finding.Finding, int, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sarif") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := readReport(filepath.Join(dir, e.Name()), limit)
+		if errors.Is(err, errReportTooLarge) {
+			return nil, 0, err
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -403,9 +488,10 @@ func collectSARIF(dir string) ([]finding.Finding, int, error) {
 // results, so entries stored before this check are cleaned too.
 //
 // Secret findings are kept even inside stateDir: a credential committed there
-// is still a credential. The cache under stateDir/cache is redgreen's own
-// scratch data and is always dropped, and so is the header line of a saved
-// secret test (see isTestHeader).
+// is still a credential. Earlier versions kept the scan cache under
+// stateDir/cache; that directory is always dropped, so nothing in it becomes a
+// finding. The scan cache now lives in the user cache. The header line of a
+// saved secret test is dropped too (see isTestHeader).
 const (
 	stateDir = ".redgreen"
 	cacheDir = stateDir + "/cache"

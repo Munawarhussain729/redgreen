@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
 	"github.com/Munawarhussain729/redgreen/internal/baseline"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/proof"
+	"github.com/Munawarhussain729/redgreen/internal/stage1"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
 
-const baselineUsage = "usage: redgreen baseline <dir>"
+const baselineUsage = "usage: redgreen baseline [--scanner-timeout duration] <dir>"
 
 // baselineSummary is the result of one baseline run.
 type baselineSummary struct {
@@ -25,11 +30,14 @@ func (s *baselineSummary) text() string {
 }
 
 func runBaseline(ctx context.Context, args []string) int {
-	if len(args) != 1 {
+	fs := flag.NewFlagSet("baseline", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *timeout <= 0 {
 		fmt.Fprintln(os.Stderr, baselineUsage)
 		return 2
 	}
-	s, err := baselineDir(ctx, args[0])
+	s, err := baselineDirWithTimeout(ctx, fs.Arg(0), *timeout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "baseline:", scrub.Line(err.Error()))
 		return 1
@@ -39,9 +47,15 @@ func runBaseline(ctx context.Context, args []string) int {
 }
 
 // baselineDir scans dir and writes dir/.redgreen-baseline.json with every
-// finding it reports. Suppressions in the existing file are kept. An
-// unreadable existing file, or a scan that did not complete, writes nothing.
+// finding the proof step does not refute. Suppressions in the existing file
+// are kept. An unreadable existing file, or a scan that did not complete,
+// writes nothing. The proof step reads each finding's manifest once, so it
+// adds little time to the scan.
 func baselineDir(ctx context.Context, dir string) (*baselineSummary, error) {
+	return baselineDirWithTimeout(ctx, dir, stage1.DefaultToolTimeout)
+}
+
+func baselineDirWithTimeout(ctx context.Context, dir string, timeout time.Duration) (*baselineSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
@@ -49,14 +63,14 @@ func baselineDir(ctx context.Context, dir string) (*baselineSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := scanDir(ctx, dir); err != nil {
+	if _, err := scanDirWithTimeout(ctx, dir, timeout); err != nil {
 		return nil, err
 	}
-	findings, err := loadFindings(dir)
+	rep, err := proof.NewRunner(proof.Oracles()).Run(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	f := baseline.Build(findings, prev)
+	f := baseline.Build(unrefuted(rep), prev)
 	if err := baseline.Save(dir, f); err != nil {
 		return nil, err
 	}
@@ -65,4 +79,16 @@ func baselineDir(ctx context.Context, dir string) (*baselineSummary, error) {
 		Suppressed: len(f.Suppress),
 		Path:       baseline.Path(dir),
 	}, nil
+}
+
+// unrefuted drops the findings the proof step refuted: the baseline accepts
+// what is really there, so a finding the oracle shows is not real stays out.
+func unrefuted(rep *proof.Report) []finding.Finding {
+	out := make([]finding.Finding, 0, len(rep.Findings))
+	for i, f := range rep.Findings {
+		if rep.Results[i].Verdict != proof.VerdictRefuted {
+			out = append(out, f)
+		}
+	}
+	return out
 }

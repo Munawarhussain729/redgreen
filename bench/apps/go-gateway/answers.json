@@ -1,0 +1,17 @@
+{
+  "app": "go-gateway",
+  "items": [
+    {"id": "db-password", "class": "secret", "file": "config.go", "line": 4, "vulnerable": true},
+    {"id": "github-token", "class": "secret", "file": "config.go", "line": 5, "vulnerable": true},
+    {"id": "command-injection", "class": "injection", "file": "server.go", "line": 17, "vulnerable": true},
+    {"id": "uptime-fixed-args", "class": "injection", "file": "server.go", "line": 22, "vulnerable": false},
+    {"id": "sql-concat", "class": "injection", "file": "server.go", "line": 28, "vulnerable": true},
+    {"id": "sql-parameterised", "class": "injection", "file": "server.go", "line": 37, "vulnerable": false},
+    {"id": "path-traversal", "class": "path", "file": "server.go", "line": 47, "vulnerable": true},
+    {"id": "md5-password", "class": "crypto", "file": "server.go", "line": 56, "vulnerable": true},
+    {"id": "sha256-etag", "class": "crypto", "file": "server.go", "line": 61, "vulnerable": false},
+    {"id": "insecure-tls", "class": "crypto", "file": "server.go", "line": 66, "vulnerable": true},
+    {"id": "x-text", "class": "dependency", "file": "go.mod", "package": "golang.org/x/text", "vulnerable": true},
+    {"id": "x-sys", "class": "dependency", "file": "go.mod", "package": "golang.org/x/sys", "vulnerable": false}
+  ]
+}

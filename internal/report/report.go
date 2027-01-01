@@ -9,6 +9,7 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/fingerprint"
+	"github.com/Munawarhussain729/redgreen/internal/proof"
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 )
 
@@ -120,6 +121,17 @@ func Markdown(findings []finding.Finding) string {
 	}
 	b.WriteString("\n")
 
+	writeMalicious(&b, findings)
+
+	if unchecked := uncheckedManifests(findings); len(unchecked) > 0 {
+		b.WriteString("## Dependency manifests not checked\n\n")
+		b.WriteString("No proof oracle reads these files, so their pinned versions are not verified:\n\n")
+		for _, m := range unchecked {
+			fmt.Fprintf(&b, "- %s\n", escapeMarkdown(m))
+		}
+		b.WriteString("\n")
+	}
+
 	for _, name := range bucketOrder {
 		fmt.Fprintf(&b, "## %s\n\n", sectionTitle(name))
 		list := byBucket[name]
@@ -133,6 +145,26 @@ func Markdown(findings []finding.Finding) string {
 	}
 
 	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+// writeMalicious lists packages published to do harm. Upgrading does not undo
+// what they may already have done, so they are named ahead of everything else.
+func writeMalicious(b *strings.Builder, findings []finding.Finding) {
+	var list []finding.Finding
+	for _, f := range findings {
+		if strings.HasPrefix(f.RuleID, "MAL-") && bucket(f) != bucketRefuted {
+			list = append(list, f)
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	b.WriteString("## Malicious packages\n\n")
+	b.WriteString("Remove these and rotate any credentials the machine that installed them could read:\n\n")
+	for _, f := range list {
+		fmt.Fprintf(b, "- %s in %s: %s\n", escapeMarkdown(f.RuleID), escapeMarkdown(formatLocation(f.Location)), escapeMarkdown(f.Message))
+	}
+	b.WriteString("\n")
 }
 
 func sectionTitle(bucketName string) string {
@@ -407,4 +439,23 @@ type sarifArtifactLocation struct {
 type sarifRegion struct {
 	StartLine int `json:"startLine,omitempty"`
 	EndLine   int `json:"endLine,omitempty"`
+}
+
+// uncheckedManifests lists, sorted and without repeats, the dependency
+// manifests in findings that no oracle can check.
+func uncheckedManifests(findings []finding.Finding) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range findings {
+		if !proof.UncheckedManifest(f) {
+			continue
+		}
+		p := fingerprint.NormalizePath(f.Location.Path)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

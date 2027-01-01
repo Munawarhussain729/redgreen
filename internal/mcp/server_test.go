@@ -88,7 +88,7 @@ func TestInitializeUnknownVersion(t *testing.T) {
 	s := newTestServer(t, t.TempDir())
 	resps := serve(t, s, request("1", "initialize", `{"protocolVersion":"1999-01-01"}`))
 	res := resps[0]["result"].(map[string]any)
-	if res["protocolVersion"] != protocolVersion {
+	if res["protocolVersion"] != legacyVersion {
 		t.Fatalf("protocolVersion: %v", res["protocolVersion"])
 	}
 }
@@ -100,8 +100,30 @@ func TestPing(t *testing.T) {
 		t.Fatalf("responses: %d", len(resps))
 	}
 	res, ok := resps[0]["result"].(map[string]any)
-	if !ok || len(res) != 0 {
+	if !ok || res["resultType"] != "complete" {
 		t.Fatalf("ping result: %v", resps[0]["result"])
+	}
+}
+
+func TestServeRequestLineSizeLimit(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	base := request("1", "ping", "")
+	exact := strings.TrimSuffix(base, "\n") + strings.Repeat(" ", maxRequestLineSize-len(strings.TrimSuffix(base, "\n"))) + "\n"
+	resps := serve(t, s, exact)
+	if len(resps) != 1 || resps[0]["result"] == nil {
+		t.Fatalf("exact limit response: %v", resps)
+	}
+	over := strings.TrimSuffix(base, "\n") + strings.Repeat(" ", maxRequestLineSize-len(strings.TrimSuffix(base, "\n"))+1) + "\n"
+	resps = serve(t, s, over+request("2", "ping", ""))
+	if len(resps) != 2 {
+		t.Fatalf("responses after oversized line: %v", resps)
+	}
+	errObj, ok := resps[0]["error"].(map[string]any)
+	if !ok || !strings.Contains(errObj["message"].(string), "4194304 bytes") {
+		t.Fatalf("oversized response: %v", resps[0])
+	}
+	if resps[1]["id"] != float64(2) || resps[1]["result"] == nil {
+		t.Fatalf("following request response: %v", resps[1])
 	}
 }
 

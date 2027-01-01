@@ -38,7 +38,14 @@ var (
 	}, "|") + `)\b`)
 	webhook    = regexp.MustCompile(`((?:^|[^A-Za-z0-9.-])hooks\.slack\.com/services/)[0-9A-Za-z/]{20,}`)
 	privateKey = regexp.MustCompile(`-----BEGIN [0-9A-Z ]*PRIVATE KEY-----`)
-	urlCred    = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^\s/]+)(@)`)
+	urlCred    = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^\s]+)(@)`)
+	urlScheme  = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://`)
+	// portPath is a password that starts like "8080/v1": a port and a path,
+	// not a credential, as in http://host:8080/users/@me.
+	portPath = regexp.MustCompile(`^[0-9]+/`)
+	// wordSegment is a path segment a person wrote: lower case, digits, or
+	// one capital at the start. Random base64 rarely matches it.
+	wordSegment = regexp.MustCompile(`^[A-Za-z]?[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
 	// base64 is a run of standard base64 characters with optional padding.
 	base64Run = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`)
 	// assigned matches a value given to a secret-sounding name, quoted or
@@ -56,7 +63,7 @@ func Text(s string) string {
 	if s == "" {
 		return s
 	}
-	s = urlCred.ReplaceAllString(s, "${1}"+Placeholder+"${3}")
+	s = redactURLPasswords(s)
 	s = vendor.ReplaceAllString(s, Placeholder)
 	s = webhook.ReplaceAllString(s, "${1}"+Placeholder)
 	s = privateKey.ReplaceAllString(s, Placeholder)
@@ -64,10 +71,33 @@ func Text(s string) string {
 	return base64Run.ReplaceAllStringFunc(s, redactBase64)
 }
 
-// redactBase64 removes a base64-looking run. Only runs with '+' or '=' padding
-// count: paths, versions, URLs and hex hashes use neither, so they stay.
+// redactURLPasswords handles each URL on its own, so that the password of one
+// cannot run into the next.
+func redactURLPasswords(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range urlScheme.FindAllStringIndex(s, -1) {
+		b.WriteString(urlCred.ReplaceAllStringFunc(s[last:loc[0]], redactURLPassword))
+		last = loc[0]
+	}
+	b.WriteString(urlCred.ReplaceAllStringFunc(s[last:], redactURLPassword))
+	return b.String()
+}
+
+// redactURLPassword replaces the password of a URL. The password may hold
+// '/' and '@', so it runs to the last '@' before whitespace.
+func redactURLPassword(m string) string {
+	sub := urlCred.FindStringSubmatch(m)
+	if portPath.MatchString(sub[2]) {
+		return m
+	}
+	return sub[1] + Placeholder + sub[3]
+}
+
+// redactBase64 removes a base64-looking run. Only runs with '+', '=' or '/'
+// count: hex hashes use none of them and stay. isCredentialLike keeps paths.
 func redactBase64(tok string) string {
-	if strings.ContainsAny(tok, "+=") && isCredentialLike(tok) {
+	if strings.ContainsAny(tok, "+=/") && isCredentialLike(tok) {
 		return Placeholder
 	}
 	return tok
@@ -118,8 +148,12 @@ func keepQuotes(m string) string {
 }
 
 // isCredentialLike reports whether a bare token has both letters and
-// digits and enough entropy to be random rather than a word.
+// digits and enough entropy to be random rather than a word. A token that is
+// mostly word-like path segments is a path or package name, not a secret.
 func isCredentialLike(tok string) bool {
+	if looksLikePath(tok) {
+		return false
+	}
 	var letter, digit bool
 	for i := 0; i < len(tok); i++ {
 		c := tok[i]
@@ -131,6 +165,22 @@ func isCredentialLike(tok string) bool {
 		}
 	}
 	return letter && digit && entropy(tok) >= entropyFloor
+}
+
+// looksLikePath reports whether at least half of a '/'-separated token is
+// made of word-like parts. A token with '+' or '=' is encoded data, not a path.
+func looksLikePath(tok string) bool {
+	if !strings.Contains(tok, "/") || strings.ContainsAny(tok, "+=") {
+		return false
+	}
+	words, total := 0, 0
+	for _, seg := range strings.Split(tok, "/") {
+		total += len(seg)
+		if len(seg) >= 3 && wordSegment.MatchString(seg) {
+			words += len(seg)
+		}
+	}
+	return words*2 >= total
 }
 
 // entropy is the Shannon entropy of s in bits per character.

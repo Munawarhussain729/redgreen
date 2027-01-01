@@ -37,6 +37,13 @@ inputs:
     required: false
     default: "false"
 
+  scanner-timeout:
+    description: >-
+      Time limit for each scanner, as a positive Go duration such as 20m or 1h30m.
+      Empty keeps redgreen's 10m default. Passed to redgreen check as --scanner-timeout.
+    required: false
+    default: ""
+
 outputs:
   exit-code:
     description: Exit code of redgreen check (0, 1 or 2).
@@ -46,7 +53,7 @@ runs:
   using: composite
   steps:
     - name: Set up Go
-      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache: false
@@ -62,6 +69,7 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_VERIFY: ${{ inputs.verify }}
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
       run: |
         case "$INPUT_VERIFY" in
           true|false) ;;
@@ -71,6 +79,15 @@ runs:
           true|false) ;;
           *) echo "::error::upload-sarif must be \"true\" or \"false\"" >&2; exit 2 ;;
         esac
+        # Go duration syntax (1h30m, 1.5h, 20m), and not zero: a value without a
+        # digit from 1 to 9 is zero.
+        duration_re='^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$'
+        if [ -n "$INPUT_SCANNER_TIMEOUT" ]; then
+          if ! [[ "$INPUT_SCANNER_TIMEOUT" =~ $duration_re ]] || [[ "$INPUT_SCANNER_TIMEOUT" != *[1-9]* ]]; then
+            echo "::error::scanner-timeout must be a positive Go duration such as 20m" >&2
+            exit 2
+          fi
+        fi
         case "$INPUT_PATH" in
           ""|-*) echo "::error::path must be a directory name and must not start with -" >&2; exit 2 ;;
         esac
@@ -147,10 +164,15 @@ runs:
       env:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_VERIFY: ${{ inputs.verify }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
       run: |
         args=(check)
         if [ "$INPUT_VERIFY" = "false" ]; then
           args+=(--no-verify)
+        fi
+        if [ -n "$INPUT_SCANNER_TIMEOUT" ]; then
+          args+=(--scanner-timeout "$INPUT_SCANNER_TIMEOUT")
         fi
         args+=("$INPUT_PATH")
 
@@ -180,22 +202,27 @@ runs:
           sarif="$INPUT_PATH/.redgreen/report.sarif"
           # The report's paths are relative to the checked directory, but code
           # scanning reads them from the repository root.
-          prefix=$(git -C "$INPUT_PATH" rev-parse --show-prefix 2>/dev/null) || prefix=""
-          if [ -n "$prefix" ] && ! command -v jq >/dev/null; then
-            echo "::warning::jq is not installed, so the paths in the SARIF report stay relative to the checked directory and may not match files in code scanning."
-          elif [ -n "$prefix" ]; then
-            jq --arg prefix "$prefix" \
+          if [ "$INPUT_UPLOAD_SARIF" = "true" ] && [ ! "$INPUT_PATH" -ef . ]; then
+            prefix=$(git -C "$INPUT_PATH" rev-parse --show-prefix 2>/dev/null) || prefix=""
+            if [ -z "$prefix" ]; then
+              echo "::warning::Could not determine the repository prefix for the checked directory. Uploading the original SARIF report."
+            elif ! command -v jq >/dev/null; then
+              echo "::warning::jq is not installed, so the paths in the SARIF report stay relative to the checked directory and may not match files in code scanning."
+            elif jq --arg prefix "$prefix" \
               '(.runs[].results[].locations[].physicalLocation.artifactLocation.uri)
                 |= if . == null or . == "" then . else $prefix + . end' \
-              "$sarif" > "$RUNNER_TEMP/redgreen-report.sarif"
-            sarif="$RUNNER_TEMP/redgreen-report.sarif"
+              "$sarif" > "$RUNNER_TEMP/redgreen-report.sarif"; then
+              sarif="$RUNNER_TEMP/redgreen-report.sarif"
+            else
+              echo "::warning::jq failed to rewrite the SARIF paths. Uploading the original SARIF report."
+            fi
           fi
           echo "sarif-file=$sarif" >> "$GITHUB_OUTPUT"
         fi
 
     - name: Upload SARIF to code scanning
       if: always() && inputs.upload-sarif == 'true' && steps.check.outputs.sarif-file != ''
-      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       continue-on-error: true
       with:
         sarif_file: ${{ steps.check.outputs.sarif-file }}

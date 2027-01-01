@@ -1,10 +1,12 @@
 package stage1
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -237,6 +239,43 @@ func TestRunnerCleanScanIsNotSkipped(t *testing.T) {
 	}
 }
 
+func TestCollectSARIFSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	valid := []byte(`{"version":"2.1.0","runs":[]}`)
+	const limit = 128
+	exact := append(append([]byte(nil), valid...), bytes.Repeat([]byte(" "), limit-len(valid))...)
+	if err := os.WriteFile(filepath.Join(dir, "exact.sarif"), exact, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, parsed, err := collectSARIF(dir, limit)
+	if err != nil || parsed != 1 {
+		t.Fatalf("exact limit: parsed=%d err=%v", parsed, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "exact.sarif"), append(exact, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, parsed, err = collectSARIF(dir, limit)
+	if err == nil || parsed != 0 || !strings.Contains(err.Error(), "128 bytes") {
+		t.Fatalf("over limit: parsed=%d err=%v", parsed, err)
+	}
+}
+
+func TestRunnerSkipsOversizedReport(t *testing.T) {
+	fake := &fakeDocker{
+		digests: map[string]string{"img/a:v1": "sha256:a"},
+		reports: map[string]string{"img/a:v1": toolAReport},
+	}
+	r, _ := newTestRunner(t, fake, []toolSpec{{name: "toola", image: "img/a:v1"}})
+	r.reportLimit = 32
+	res, err := r.Run(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Ran) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "32 bytes") {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
 func mountFor(runs []RunOptions, image, target string) (Mount, bool) {
 	for _, run := range runs {
 		if run.Image != image {
@@ -358,7 +397,7 @@ func TestRunnerAdvisoryCacheExpires(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	r, cacheDir := newTestRunner(t, fake, specs)
+	r, _ := newTestRunner(t, fake, specs)
 
 	for i := 0; i < 2; i++ {
 		if _, err := r.Run(context.Background(), dir); err != nil {
@@ -371,13 +410,13 @@ func TestRunnerAdvisoryCacheExpires(t *testing.T) {
 		}
 	}
 
-	entries, err := os.ReadDir(filepath.Join(cacheDir, ".redgreen", "cache"))
+	entries, err := os.ReadDir(r.cache.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-25 * time.Hour)
 	for _, entry := range entries {
-		p := filepath.Join(cacheDir, ".redgreen", "cache", entry.Name())
+		p := filepath.Join(r.cache.dir, entry.Name())
 		if err := os.Chtimes(p, old, old); err != nil {
 			t.Fatal(err)
 		}
