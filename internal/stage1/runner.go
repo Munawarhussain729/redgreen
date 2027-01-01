@@ -49,6 +49,9 @@ type Runner struct {
 	tools  []toolSpec
 	// toolTimeout bounds image lookup/pull, rule preparation and each scan.
 	toolTimeout time.Duration
+	// toolTimeouts overrides toolTimeout for the named tools. Tests use it
+	// to bound only the scanner meant to hang.
+	toolTimeouts map[string]time.Duration
 	// commitHash resolves the scan target's HEAD; overridable in tests.
 	commitHash func(dir string) string
 	// fetchRegistry and now let tests stand in for the network and the clock
@@ -163,7 +166,11 @@ type toolOutcome struct {
 
 // runTool returns the tool's findings; the error is the skip reason.
 func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([]finding.Finding, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.toolTimeout)
+	limit := r.toolTimeout
+	if d, ok := r.toolTimeouts[t.name]; ok {
+		limit = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
 	fs, err := r.runToolWithContext(ctx, t, src, commit)
@@ -190,14 +197,21 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	if t.rules {
 		version += "+rules." + rulesVersion()
 	}
-	var registryPath string
+	var registryRules []byte
 	if t.registry {
 		path, digest, err := r.pinRegistry(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("registry rules unavailable: %w", err)
 		}
-		registryPath = path
-		version += "+registry." + digest
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("registry rules unavailable: %w", err)
+		}
+		// Only rules for languages in the tree are loaded. The filtered
+		// ruleset's digest joins the key, so a new language reruns the scan.
+		var rulesDigest string
+		registryRules, rulesDigest = filterRegistryRules(body, scanLanguages(src))
+		version += "+registry." + digest + "+languages." + rulesDigest
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -252,7 +266,16 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	}
 	mounts := r.mounts(t, scanSrc, outDir, rulesDir)
 	if t.registry {
-		mounts = append(mounts, Mount{Source: registryPath, Target: registryMount, ReadOnly: true})
+		regDir, err := os.MkdirTemp("", "redgreen-registry-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(regDir)
+		regFile := filepath.Join(regDir, "registry.yaml")
+		if err := os.WriteFile(regFile, registryRules, 0o644); err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, Mount{Source: regFile, Target: registryMount, ReadOnly: true})
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -269,7 +292,13 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 	// A canceled or timed-out scanner may have left a readable but incomplete
 	// report. Never treat that as a completed scan or cache it.
 	if err := ctx.Err(); err != nil {
+		if t.name == "trivy" {
+			r.discardTrivyDB()
+		}
 		return nil, err
+	}
+	if t.name == "trivy" && runErr != nil && damagedTrivyDB(runErr) {
+		r.discardTrivyDB()
 	}
 
 	fs, parsed, err := collectSARIF(outDir, r.reportLimit)
@@ -355,6 +384,27 @@ func (r *Runner) trivyDBDir() (string, error) {
 	return filepath.Join(root, "trivy-db"), nil
 }
 
+// damagedTrivyDB reports whether a failed run may have left a bad database:
+// the container was killed (137), or Trivy could not load or fetch it. Other
+// failures keep the database, which is large to download again.
+func damagedTrivyDB(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "exit status 137") || strings.Contains(msg, "DB error")
+}
+
+// discardTrivyDB removes the vulnerability database after a Trivy run was
+// stopped. Trivy may have been killed mid-download, leaving a partial database
+// in the persistent cache. The container is already removed at this point
+// (see cliDocker.Run), so nothing is still writing to it. The next run then
+// downloads the database again. Other cache contents are kept.
+func (r *Runner) discardTrivyDB() {
+	db, err := r.trivyDBDir()
+	if err != nil {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(db, "db"))
+}
+
 // cacheRoot is redgreen's user cache. It never falls back to the scanned
 // project, which the scanners read and an attacker may control.
 func (r *Runner) cacheRoot() (string, error) {
@@ -438,9 +488,10 @@ func collectSARIF(dir string, limit int64) ([]finding.Finding, int, error) {
 // results, so entries stored before this check are cleaned too.
 //
 // Secret findings are kept even inside stateDir: a credential committed there
-// is still a credential. The cache under stateDir/cache is redgreen's own
-// scratch data and is always dropped, and so is the header line of a saved
-// secret test (see isTestHeader).
+// is still a credential. Earlier versions kept the scan cache under
+// stateDir/cache; that directory is always dropped, so nothing in it becomes a
+// finding. The scan cache now lives in the user cache. The header line of a
+// saved secret test is dropped too (see isTestHeader).
 const (
 	stateDir = ".redgreen"
 	cacheDir = stateDir + "/cache"

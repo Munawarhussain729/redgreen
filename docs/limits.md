@@ -64,9 +64,10 @@
   written by 0.5.1 may still hold one, so delete `.redgreen/` and run `scan`, `prove` and
   `lock` again after upgrading.
 - Redaction is pattern-based. A value with no label is removed only when it looks random:
-  a base64 value with `+` or `=` padding, or a bare token of 20 or more characters with
-  letters, digits and high entropy. A base64 value that has only `/` and no padding, a short
-  or low-entropy value without a label, and a password that contains `/` are not removed.
+  a base64 value with `+`, `/` or `=`, or a bare token of 20 or more characters with
+  letters, digits and high entropy. A token without `+` or `=` that is mostly word-like
+  path segments is kept, so a path or package name is not removed. A short or low-entropy value without a label is not
+  removed. A URL password may contain `/`; a port followed by a path is not taken for one.
   Paths, package names, versions and hex hashes are kept where proofs and reports need them,
   though a long mixed-case path with digits can still be replaced in a code snippet.
 - `.redgreen/` holds scan results and generated tests for the project. Add it to your

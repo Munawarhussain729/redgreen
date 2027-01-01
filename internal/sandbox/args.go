@@ -1,7 +1,7 @@
 package sandbox
 
 // Image is pinned to a major line so the sandbox does not drift silently.
-const nodeImage = "node:22-alpine"
+const nodeImage = "node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
 
 const (
 	appPort       = 3000
@@ -61,13 +61,17 @@ func probeRunArgs(s runSpec) []string {
 
 // installRunArgs runs npm in a writable copy. It joins the default bridge
 // network because the registry has to be reachable; this is the only
-// container in the sandbox with outside network access.
-func installRunArgs(name, stage, uid string, command []string) []string {
+// container in the sandbox with outside network access. A non-empty registry
+// is set as npm's registry.
+func installRunArgs(name, stage, uid, registry string, command []string) []string {
 	args := append([]string{"run"}, hardening(uid, "/tmp:nosuid,size=256m", installMemory)...)
 	args = append(args,
 		"--rm", "--name", name,
-		"-e", "HOME=/tmp", "-e", "npm_config_cache=/tmp/npm", "-e", "npm_config_update_notifier=false",
-		"-v", stage+":/app", "-w", "/app", nodeImage)
+		"-e", "HOME=/tmp", "-e", "npm_config_cache=/tmp/npm", "-e", "npm_config_update_notifier=false")
+	if registry != "" {
+		args = append(args, "-e", "npm_config_registry="+registry)
+	}
+	args = append(args, "-v", stage+":/app", "-w", "/app", nodeImage)
 	return append(args, command...)
 }
 

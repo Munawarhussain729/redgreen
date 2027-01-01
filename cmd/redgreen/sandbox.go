@@ -6,24 +6,42 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
 	"github.com/Munawarhussain729/redgreen/internal/sandbox"
 )
 
-const sandboxUsage = "usage: redgreen sandbox install <dir> | redgreen sandbox run <dir>"
+const (
+	sandboxUsage    = "usage: redgreen sandbox install [--allow-url-dependencies] <dir> | redgreen sandbox run <dir>"
+	allowURLDepFlag = "--allow-url-dependencies"
+)
 
 // runSandbox is opt-in: scan, prove and lock never reach it.
 func runSandbox(ctx context.Context, args []string) int {
-	if len(args) != 2 {
+	var allowURL bool
+	var rest []string
+	for _, a := range args {
+		switch {
+		case a == allowURLDepFlag:
+			allowURL = true
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(os.Stderr, "sandbox: unknown flag %s\n", a)
+			return 2
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if len(rest) != 2 || (allowURL && rest[0] != "install") {
 		fmt.Fprintln(os.Stderr, sandboxUsage)
 		return 2
 	}
-	dir := args[1]
-	switch args[0] {
+	dir := rest[1]
+	switch rest[0] {
 	case "install":
-		if err := sandbox.Install(ctx, dir, sandbox.NewDocker()); err != nil {
+		opts := sandbox.InstallOptions{AllowURLDependencies: allowURL}
+		if err := sandbox.InstallWithOptions(ctx, dir, sandbox.NewDocker(), opts); err != nil {
 			fmt.Fprintln(os.Stderr, "sandbox install:", scrub.Line(err.Error()))
 			return 1
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/locktest/generator"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
+
+const lockUsage = "usage: redgreen lock [--verify] [--test-timeout duration] <dir>"
 
 // lockSummary is the result of a lock or verify run; it doubles as the
 // MCP tools' structured output. Red lists the verified tests still failing,
@@ -43,32 +46,46 @@ func (s *lockSummary) text() string {
 
 func runLock(ctx context.Context, args []string) int {
 	verify := false
+	testTimeout := locktest.DefaultTestTimeout
 	dir := ""
-	for _, a := range args {
-		switch a {
-		case "--verify":
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--verify":
 			verify = true
+		case a == "--test-timeout" || strings.HasPrefix(a, "--test-timeout="):
+			value, ok := strings.CutPrefix(a, "--test-timeout=")
+			if !ok && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			d, err := time.ParseDuration(value)
+			if err != nil || d <= 0 {
+				fmt.Fprintln(os.Stderr, "lock: --test-timeout needs a positive duration such as 30s")
+				return 2
+			}
+			testTimeout = d
 		default:
 			if len(a) > 0 && a[0] == '-' {
 				fmt.Fprintf(os.Stderr, "lock: unknown flag %s\n", a)
 				return 2
 			}
 			if dir != "" {
-				fmt.Fprintln(os.Stderr, "usage: redgreen lock [--verify] <dir>")
+				fmt.Fprintln(os.Stderr, lockUsage)
 				return 2
 			}
 			dir = a
 		}
 	}
 	if dir == "" {
-		fmt.Fprintln(os.Stderr, "usage: redgreen lock [--verify] <dir>")
+		fmt.Fprintln(os.Stderr, lockUsage)
 		return 2
 	}
 
 	if verify {
 		warnSavedTests(os.Stderr, dir, "run without --verify")
 	}
-	s, err := lockDir(ctx, dir, verify)
+	s, err := lockDirWithTimeout(ctx, dir, verify, testTimeout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lock:", scrub.Line(err.Error()))
 		return 1
@@ -111,10 +128,15 @@ func (s *lockSummary) red() int {
 // lockDir generates regression tests for confirmed proofs, or re-runs
 // the saved ones when verify is set.
 func lockDir(ctx context.Context, dir string, verify bool) (*lockSummary, error) {
+	return lockDirWithTimeout(ctx, dir, verify, locktest.DefaultTestTimeout)
+}
+
+// lockDirWithTimeout is lockDir with a time limit for each saved test.
+func lockDirWithTimeout(ctx context.Context, dir string, verify bool, testTimeout time.Duration) (*lockSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
-	runner := locktest.NewRunner(generator.New())
+	runner := locktest.NewRunnerWithTimeout(generator.New(), testTimeout)
 	var rep *locktest.Report
 	var err error
 	if verify {

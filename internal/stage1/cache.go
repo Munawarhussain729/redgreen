@@ -13,24 +13,35 @@ import (
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/usercache"
 )
 
-// Cache stores each scanner's normalized findings under
-// <project>/.redgreen/cache, keyed by commit and file state + tool name/version +
-// image digest. Any change to the code under scan or to the scanner
-// itself produces a different key; advisory tools additionally expire
-// after a maximum age.
+// Cache stores each scanner's normalized findings in redgreen's user cache,
+// in a directory named for the project's absolute path. The key is commit and
+// file state + tool name/version + image digest. Any change to the code under
+// scan or to the scanner itself produces a different key; advisory tools
+// additionally expire after a maximum age.
+//
+// The cache is outside the project on purpose. Files in a project can be
+// planted by anyone who can write there, so nothing in the project is trusted
+// as a cached result.
 type Cache struct {
+	// dir is empty when there is no user cache directory; the cache is then
+	// disabled rather than placed in the project.
 	dir string
 }
 
 func NewCache(projectDir string) *Cache {
-	// docker bind mounts need an absolute path, and the trivy db dir
-	// under here is mounted
-	if abs, err := filepath.Abs(projectDir); err == nil {
-		projectDir = abs
+	abs, err := filepath.Abs(projectDir)
+	if err != nil {
+		abs = projectDir
 	}
-	return &Cache{dir: filepath.Join(projectDir, ".redgreen", "cache")}
+	root, err := usercache.Root()
+	if err != nil {
+		return &Cache{}
+	}
+	sum := sha256.Sum256([]byte(abs))
+	return &Cache{dir: filepath.Join(root, "scan-cache", hex.EncodeToString(sum[:16]))}
 }
 
 // Key is exported for tests and for callers that want to inspect or
@@ -48,6 +59,9 @@ func (c *Cache) Load(commit, tool, version, digest string) ([]finding.Finding, b
 // LoadFresh returns cached findings for one tool, or nil,false on a miss or
 // when maxAge > 0 and the entry is at least that old relative to now.
 func (c *Cache) LoadFresh(commit, tool, version, digest string, now time.Time, maxAge time.Duration) ([]finding.Finding, bool) {
+	if c.dir == "" {
+		return nil, false
+	}
 	p := c.path(commit, tool, version, digest)
 	if maxAge > 0 {
 		info, err := os.Stat(p)
@@ -78,6 +92,9 @@ var cacheEntryName = regexp.MustCompile(`^(.+)-[0-9a-f]{32}\.sarif$`)
 // Store writes findings as SARIF so the cache round-trips through the
 // same parser as live output.
 func (c *Cache) Store(commit, tool, version, digest string, found []finding.Finding) error {
+	if c.dir == "" {
+		return errors.New("no user cache directory")
+	}
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return err
 	}

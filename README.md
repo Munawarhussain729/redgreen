@@ -16,7 +16,7 @@ into a small shell test that fails while the bug exists and passes once you fix 
 arm64, with `checksums.txt`. Replace the version and platform in this example:
 
 ```
-VERSION=0.7.0
+VERSION=0.7.1
 PLATFORM=linux_amd64
 BASE=https://github.com/Munawarhussain729/redgreen/releases/download/v$VERSION
 curl -fsSLO "$BASE/redgreen_${VERSION}_${PLATFORM}.tar.gz"
@@ -26,14 +26,20 @@ tar -xzf "redgreen_${VERSION}_${PLATFORM}.tar.gz" redgreen
 sudo install -m 0755 redgreen /usr/local/bin/redgreen
 ```
 
-The latest release is v0.7.0. Changes merged to `main` after a release are not in its binaries
+From v0.7.1, releases carry a build provenance attestation. To check a download with the GitHub CLI:
+
+```
+gh attestation verify "redgreen_${VERSION}_${PLATFORM}.tar.gz" --repo Munawarhussain729/redgreen
+```
+
+The latest release is v0.7.1. Changes merged to `main` after a release are not in its binaries
 until the next release. To get them now, build from source:
 
 ```
 go install github.com/Munawarhussain729/redgreen/cmd/redgreen@main
 ```
 
-This needs Go 1.23+. Running the scanners needs Docker.
+This needs Go 1.27.5+. Running the scanners needs Docker.
 
 The npm package named `redgreen` is a different tool. It is not this project.
 
@@ -54,18 +60,22 @@ Full command reference, the baseline and exit codes: [docs/usage.md](docs/usage.
 
 ## How it works
 
-1. **Find.** gitleaks, trivy, osv-scanner, checkov and opengrep run as containers with the source
-   mounted read-only, all capabilities dropped, and no network unless the tool needs it. Results
-   merge into one deduplicated SARIF file. Each scanner has a ten-minute time limit for image
-   lookup/pull, rule setup and scanning; a timeout skips that tool by name without treating or
-   caching partial reports as completed scans.
+1. **Find.** gitleaks, trivy, osv-scanner, checkov and opengrep run as containers, pinned by image
+   digest, with the source mounted read-only, all capabilities dropped, and no network unless the
+   tool needs it. Results merge into one deduplicated SARIF file. opengrep loads the rules for the
+   languages in the project. Results are cached in your user cache, and a scan with everything
+   cached does not need Docker. Each scanner has a ten-minute time limit (`--scanner-timeout`);
+   a timeout skips that tool by name and never counts a partial report as a completed scan.
 2. **Prove.** Oracles re-read the code and lockfiles. Secrets are checked by rule shape and entropy,
-   dependencies by installed version against the affected range, and patterns by re-checking the
+   dependencies by installed version against the affected range (Go, npm, pnpm, Yarn, pip, Pipenv,
+   Poetry, uv and Cargo files), and patterns by re-checking the
    flagged construct. A finding that no oracle can judge stays `inconclusive`. Nothing is confirmed
-   without proof. An AI verdict from `triage` can mark a finding `triaged` or `dismissed`, but never
+   without proof. The report lists malicious packages (`MAL-` advisories) and dependency files it
+   could not check. An AI verdict from `triage` can mark a finding `triaged` or `dismissed`, but never
    confirms it.
 3. **Lock.** Each confirmed finding becomes a self-contained shell test. It must fail on the current
-   tree. A test that passes on a vulnerable tree is rejected.
+   tree. A test that passes on a vulnerable tree is rejected. Each saved test has a 30-second
+   limit (`--test-timeout`).
 4. **Fix, then verify.** Fix the code and run `redgreen lock --verify`. The tests flip to green.
 
 ## Safety notes
@@ -102,8 +112,8 @@ The full limits list and the sandbox replay for missing-auth routes are in
 
 ## Roadmap
 
-More lockfile types (pnpm, yarn, poetry, cargo), offline rules, reachability for dependency
-findings, and more oracles and test generators.
+More dependency file types, offline rules, reachability for dependency findings, and more oracles
+and test generators.
 
 ## Contribute and give feedback
 

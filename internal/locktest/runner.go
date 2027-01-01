@@ -18,6 +18,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/locktest/store"
 	"github.com/Munawarhussain729/redgreen/internal/proof"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/scrub"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
@@ -25,9 +26,12 @@ const (
 	testsDir               = ".redgreen/tests"
 	stateFile              = ".redgreen/tests/status.json"
 	scanFile               = ".redgreen/findings.sarif"
-	defaultTestTimeout     = 30 * time.Second
 	defaultTestOutputLimit = 64 * 1024 // combined stdout and stderr
 )
+
+// DefaultTestTimeout is the time limit for one saved test unless a caller
+// sets another.
+const DefaultTestTimeout = 30 * time.Second
 
 // State is the observed colour of a saved test: red while the issue is
 // present, green once it has been fixed.
@@ -74,7 +78,7 @@ type Report struct {
 type executor func(ctx context.Context, dir string, argv []string) (int, string, error)
 
 func shellExecutor(ctx context.Context, dir string, argv []string) (int, string, error) {
-	return shellWithLimits(ctx, dir, argv, defaultTestTimeout, defaultTestOutputLimit)
+	return shellWithLimits(ctx, dir, argv, DefaultTestTimeout, defaultTestOutputLimit)
 }
 
 // limitedOutput keeps the prefix for diagnostics and cancels the command
@@ -134,6 +138,9 @@ func shellWithLimits(ctx context.Context, dir string, argv []string, timeout tim
 	// A killed test is not evidence that the issue is still present.
 	// Preserve cancellation/deadline errors rather than saving a red test.
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.Canceled) {
+			return 0, out.buf.String(), fmt.Errorf("test cancelled: %w", ctxErr)
+		}
 		return 0, out.buf.String(), fmt.Errorf("test did not complete (time limit %s): %w", timeout, ctxErr)
 	}
 	var ee *exec.ExitError
@@ -169,7 +176,15 @@ type Runner struct {
 }
 
 func NewRunner(gen generatorSet) *Runner {
-	return &Runner{gen: gen, exec: shellExecutor}
+	return NewRunnerWithTimeout(gen, DefaultTestTimeout)
+}
+
+// NewRunnerWithTimeout is NewRunner with a time limit for each saved test.
+func NewRunnerWithTimeout(gen generatorSet, timeout time.Duration) *Runner {
+	exec := func(ctx context.Context, dir string, argv []string) (int, string, error) {
+		return shellWithLimits(ctx, dir, argv, timeout, defaultTestOutputLimit)
+	}
+	return &Runner{gen: gen, exec: exec}
 }
 
 // Lock writes a test for every confirmed proof whose finding is in the
@@ -230,7 +245,8 @@ func (r *Runner) Lock(ctx context.Context, dir string) (*Report, error) {
 func (r *Runner) lockOne(ctx context.Context, dir string, rec store.Record, report *Report) (Saved, bool) {
 	id := rec.Result.FindingID
 	fail := func(path string, err error) (Saved, bool) {
-		report.Failed = append(report.Failed, Failure{FindingID: id, Path: path, Reason: err.Error()})
+		// A generator error can echo a pattern that holds a secret.
+		report.Failed = append(report.Failed, Failure{FindingID: id, Path: path, Reason: scrub.Snippet(err.Error())})
 		return Saved{}, false
 	}
 

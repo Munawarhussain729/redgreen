@@ -37,6 +37,13 @@ inputs:
     required: false
     default: "false"
 
+  scanner-timeout:
+    description: >-
+      Time limit for each scanner, as a positive Go duration such as 20m or 1h30m.
+      Empty keeps redgreen's 10m default. Passed to redgreen check as --scanner-timeout.
+    required: false
+    default: ""
+
 outputs:
   exit-code:
     description: Exit code of redgreen check (0, 1 or 2).
@@ -62,6 +69,7 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_VERIFY: ${{ inputs.verify }}
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
       run: |
         case "$INPUT_VERIFY" in
           true|false) ;;
@@ -71,6 +79,15 @@ runs:
           true|false) ;;
           *) echo "::error::upload-sarif must be \"true\" or \"false\"" >&2; exit 2 ;;
         esac
+        # Go duration syntax (1h30m, 1.5h, 20m), and not zero: a value without a
+        # digit from 1 to 9 is zero.
+        duration_re='^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$'
+        if [ -n "$INPUT_SCANNER_TIMEOUT" ]; then
+          if ! [[ "$INPUT_SCANNER_TIMEOUT" =~ $duration_re ]] || [[ "$INPUT_SCANNER_TIMEOUT" != *[1-9]* ]]; then
+            echo "::error::scanner-timeout must be a positive Go duration such as 20m" >&2
+            exit 2
+          fi
+        fi
         case "$INPUT_PATH" in
           ""|-*) echo "::error::path must be a directory name and must not start with -" >&2; exit 2 ;;
         esac
@@ -148,10 +165,14 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_VERIFY: ${{ inputs.verify }}
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_SCANNER_TIMEOUT: ${{ inputs.scanner-timeout }}
       run: |
         args=(check)
         if [ "$INPUT_VERIFY" = "false" ]; then
           args+=(--no-verify)
+        fi
+        if [ -n "$INPUT_SCANNER_TIMEOUT" ]; then
+          args+=(--scanner-timeout "$INPUT_SCANNER_TIMEOUT")
         fi
         args+=("$INPUT_PATH")
 

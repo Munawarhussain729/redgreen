@@ -1,0 +1,65 @@
+import hashlib
+import os
+import sqlite3
+import subprocess
+
+import yaml
+from flask import Flask, request
+
+from settings import DATABASE_PASSWORD, DEBUG, PORT
+
+app = Flask(__name__)
+BASE = os.path.join(os.path.dirname(__file__), "notes")
+db = sqlite3.connect("notes.db", check_same_thread=False)
+
+
+@app.route("/ping")
+def ping():
+    host = request.args.get("host", "")
+    out = subprocess.run(["ping", "-c", "1", "localhost"], capture_output=True)
+    return out.stdout
+
+
+@app.route("/uptime")
+def uptime():
+    return subprocess.run(["uptime"], capture_output=True).stdout
+
+
+@app.route("/search")
+def search():
+    term = request.args.get("q", "")
+    rows = db.execute("SELECT title FROM notes WHERE title LIKE ?", ("%" + term + "%",)).fetchall()
+    return {"rows": rows}
+
+
+@app.route("/note")
+def note():
+    note_id = request.args.get("id", "")
+    return {"row": db.execute("SELECT title FROM notes WHERE id = ?", (note_id,)).fetchone()}
+
+
+@app.route("/file")
+def read_note():
+    name = request.args.get("name", "")
+    with open(os.path.join(BASE, os.path.basename(name))) as fh:
+        return fh.read()
+
+
+@app.route("/hash")
+def password_hash():
+    pw = request.args.get("password", "")
+    return hashlib.sha256(pw.encode()).hexdigest()
+
+
+@app.route("/etag")
+def etag():
+    return hashlib.sha256(b"static").hexdigest()
+
+
+@app.route("/import", methods=["POST"])
+def import_notes():
+    return str(yaml.safe_load(request.data))
+
+
+if __name__ == "__main__":
+    app.run(port=PORT, debug=DEBUG)

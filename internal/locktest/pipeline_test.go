@@ -49,7 +49,9 @@ func TestScannerToLock(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			// Each fixture shares one deadline across proof, lock, verification
+			// and repeated shell runs on the original and fixed sources.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			dir := t.TempDir()
 			raw, err := os.ReadFile(filepath.Join("..", "sarif", "testdata", tt.fixture))

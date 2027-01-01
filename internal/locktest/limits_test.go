@@ -82,3 +82,34 @@ func TestVerifyNamesLimitedTestAndKeepsState(t *testing.T) {
 		t.Fatalf("execution failure overwrote saved evidence: %+v, %v", states, err)
 	}
 }
+
+// A user's Ctrl-C cancels the parent context. It is not a time limit.
+func TestShellWithLimitsReportsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := shellWithLimits(ctx, t.TempDir(), []string{"sh", "-c", "exec sleep 1"}, time.Minute, 1024)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "time limit") || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("cancellation reported as a time limit: %v", err)
+	}
+}
+
+func TestVerifyHonoursTestTimeout(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, testsDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(testsDir, "slow.sh")
+	if err := os.WriteFile(filepath.Join(dir, path), []byte("sleep 5\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(dir, []Saved{{FindingID: "example", Path: path, State: StateRed}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewRunnerWithTimeout(nil, 200*time.Millisecond).Verify(context.Background(), dir)
+	if err == nil || !strings.Contains(err.Error(), "time limit 200ms") {
+		t.Fatalf("test timeout not applied: %v", err)
+	}
+}

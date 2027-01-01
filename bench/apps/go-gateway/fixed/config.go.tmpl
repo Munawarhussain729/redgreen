@@ -1,0 +1,8 @@
+package main
+
+import "os"
+
+const listenAddr = ":8080"
+
+var dbPassword = os.Getenv("DB_PASSWORD")
+var githubToken = os.Getenv("GITHUB_TOKEN")

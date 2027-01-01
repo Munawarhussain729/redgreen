@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,6 +52,48 @@ var ErrNoDocker = errors.New("docker not available")
 type cliDocker struct {
 	bin  string
 	user string // uid:gid passed to --user; never root
+
+	mu       sync.Mutex
+	checked  bool  // the daemon check has run and its result is in checkErr
+	checkErr error // why the daemon could not be used, if it could not
+}
+
+// DaemonErr reports why the Docker daemon could not be used. It is nil when
+// no check ran or the daemon answered.
+func DaemonErr(d DockerClient) error {
+	c, ok := d.(*cliDocker)
+	if !ok {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.checkErr
+}
+
+// ready checks the daemon once, before the first call that needs it. A scan
+// served entirely from the cache never gets here. A check cut short by the
+// caller's context is not recorded.
+func (d *cliDocker) ready(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.checked {
+		return d.checkErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := exec.CommandContext(ctx, d.bin, "info").Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	d.checked = true
+	if err != nil {
+		d.checkErr = fmt.Errorf("docker info: %w", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			d.checkErr = fmt.Errorf("%w: %w", ErrNoDocker, d.checkErr)
+		}
+	}
+	return d.checkErr
 }
 
 // NewDocker returns a DockerClient backed by the docker CLI. The
@@ -72,6 +115,13 @@ const (
 )
 
 func (d *cliDocker) ImageDigest(ctx context.Context, image string) (string, error) {
+	// A reference pinned by digest names its content, so it needs no lookup.
+	if strings.Contains(image, "@sha256:") {
+		return image, nil
+	}
+	if err := d.ready(ctx); err != nil {
+		return "", err
+	}
 	digest, err := d.inspect(ctx, image)
 	if err != nil {
 		if err := d.pull(ctx, image); err != nil {
@@ -106,6 +156,9 @@ func (d *cliDocker) pull(ctx context.Context, image string) error {
 }
 
 func (d *cliDocker) Run(ctx context.Context, opts RunOptions) error {
+	if err := d.ready(ctx); err != nil {
+		return err
+	}
 	// A unique name lets a cancelled run remove its own container. Killing
 	// the docker client does not stop the container it started.
 	name := newContainerName()
