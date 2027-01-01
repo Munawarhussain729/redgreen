@@ -149,7 +149,8 @@ fi
 		b.WriteString(args + "\n")
 		rules = tomlRules
 	}
-	b.WriteString(awkCompare + copiesJudge + copiesBegin + rules + "END { exit bad }\n'")
+	// a CRLF lockfile must read like any other
+	b.WriteString("{ sub(/\\r$/, \"\") }\n" + awkCompare + copiesJudge + copiesBegin + rules + "END { exit bad }\n'")
 	if base != "package-lock.json" {
 		b.WriteString(` "$file"`)
 	}

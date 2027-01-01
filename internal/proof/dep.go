@@ -148,7 +148,7 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		judged, ok := judgePackageLockCopies(versions, meta, fixes)
 		if !ok {
 			res.Verdict = VerdictInconclusive
-			res.Evidence = fmt.Sprintf("%s pins %s but no comparable version was found", path, meta.pkg)
+			res.Evidence = fmt.Sprintf("%s pins %s but no copy can be compared with a known fix", path, meta.pkg)
 			return res, nil
 		}
 		if judged.vulnerable {
@@ -279,7 +279,7 @@ type lockCopyVerdict struct {
 }
 
 func judgePackageLockCopies(versions []string, meta depMessage, fixedVersions []string) (lockCopyVerdict, bool) {
-	judged := false
+	judged, noFix := false, false
 	var firstVuln *lockCopyVerdict
 	for _, v := range versions {
 		vv, ok := parseVersion(v)
@@ -292,6 +292,7 @@ func judgePackageLockCopies(versions []string, meta depMessage, fixedVersions []
 			if meta.installed != "" && sameVersion(v, meta.installed) {
 				return lockCopyVerdict{version: v, vulnerable: true}, true
 			}
+			noFix = true
 			continue
 		}
 		if _, ok := parseVersion(fixed); !ok {
@@ -313,6 +314,10 @@ func judgePackageLockCopies(versions []string, meta depMessage, fixedVersions []
 	}
 	if firstVuln != nil {
 		return *firstVuln, true
+	}
+	// with no known fix, another version is not proof of one
+	if noFix {
+		return lockCopyVerdict{}, false
 	}
 	// report highest version for refuted evidence
 	return lockCopyVerdict{version: versions[len(versions)-1], fixed: meta.fixed, vulnerable: false}, true
