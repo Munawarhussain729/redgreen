@@ -72,18 +72,17 @@ func (s *triageSummary) text() string {
 		s.Total, proven, s.Triaged, s.Exploitable, s.Dismissed, s.Untriaged, s.Path)
 }
 
-const triageUsage = "usage: redgreen triage [--batch-size N] [--max-calls N] [--local-model M [--ollama-host URL]] <dir>"
+const triageUsage = "usage: redgreen triage [--batch-size N] [--max-calls N] [--local-model M [--ollama-host URL] [--allow-remote-ollama]] <dir>"
 
 func runTriage(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("triage", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	batchSize := fs.Int("batch-size", 5, "number of findings per model call")
 	maxCalls := fs.Int("max-calls", 20, "maximum number of model calls")
 	localModel := fs.String("local-model", "", "run this Ollama model first; only uncertain or high-severity findings go to Claude")
 	ollamaHost := fs.String("ollama-host", ollama.DefaultHost, "Ollama server URL for --local-model")
 	allowRemote := fs.Bool("allow-remote-ollama", false, "allow --ollama-host to be a non-loopback address; findings then leave this machine")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, done := parseFlags(fs, triageUsage, args); done {
+		return code
 	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, triageUsage)

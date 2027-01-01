@@ -19,14 +19,13 @@ const mcpUsage = "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-ver
 
 func runMCP(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	root := fs.String("root", "", "only allow tools on directories under this root (default: working directory)")
 	allowTriage := fs.Bool("allow-triage", false, "also serve redgreen_triage, which sends redacted findings to an AI CLI")
 	allowVerify := fs.Bool("allow-verify", false, "also serve redgreen_verify, which runs the shell scripts in the project's .redgreen/tests/")
 	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
 	testTimeout := fs.Duration("test-timeout", locktest.DefaultTestTimeout, "time limit for each saved test (default 30s)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, done := parseFlags(fs, mcpUsage, args); done {
+		return code
 	}
 	if fs.NArg() != 0 || *timeout <= 0 || *testTimeout <= 0 {
 		fmt.Fprintln(os.Stderr, mcpUsage)
