@@ -96,3 +96,26 @@ func TestMistakesStillExitTwo(t *testing.T) {
 		}
 	}
 }
+
+// Commands that take options explain each of them, on stdout.
+func TestHelpExplainsOptions(t *testing.T) {
+	bin := builtBinary(t)
+	for command, wants := range map[string][]string{
+		"scan":     {"time limit for each scanner"},
+		"baseline": {"time limit for each scanner"},
+		"triage":   {"--allow-remote-ollama", "findings then leave this machine"},
+		"mcp":      {"which runs the shell scripts", "time limit for each saved test"},
+	} {
+		for _, help := range []string{"-h", "-help", "--help"} {
+			out, err := exec.Command(bin, command, help).Output()
+			if err != nil {
+				t.Fatalf("redgreen %s %s: %v (want exit 0)", command, help, err)
+			}
+			for _, want := range append(wants, "usage: redgreen "+command) {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("redgreen %s %s does not say %q:\n%s", command, help, want, out)
+				}
+			}
+		}
+	}
+}

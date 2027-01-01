@@ -31,9 +31,11 @@ func (s *baselineSummary) text() string {
 
 func runBaseline(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("baseline", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *timeout <= 0 {
+	if code, done := parseFlags(fs, baselineUsage, args); done {
+		return code
+	}
+	if fs.NArg() != 1 || *timeout <= 0 {
 		fmt.Fprintln(os.Stderr, baselineUsage)
 		return 2
 	}

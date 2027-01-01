@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -28,10 +29,33 @@ var commandUsage = map[string]string{
 	"version":  versionUsage,
 }
 
-// helpWanted reports a -h or --help anywhere in the command's arguments.
+// explainsOptions lists the commands that answer a help request themselves,
+// through parseFlags, because their options have descriptions to print.
+var explainsOptions = map[string]bool{"scan": true, "triage": true, "baseline": true, "mcp": true}
+
+// parseFlags parses a command's options. done means the command should return
+// code: help was asked for and printed to stdout, or an option was wrong.
+func parseFlags(fs *flag.FlagSet, usage string, args []string) (code int, done bool) {
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), usage)
+		fs.PrintDefaults()
+	}
+	if helpWanted(args) {
+		fs.SetOutput(os.Stdout)
+		fs.Usage()
+		return 0, true
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2, true
+	}
+	return 0, false
+}
+
+// helpWanted reports a -h, -help or --help anywhere in the command's arguments.
 func helpWanted(args []string) bool {
 	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
+		if arg == "-h" || arg == "-help" || arg == "--help" {
 			return true
 		}
 	}
@@ -80,7 +104,7 @@ func main() {
 		"version":  runVersion,
 	}
 	if run, ok := commands[os.Args[1]]; ok {
-		if helpWanted(os.Args[2:]) {
+		if !explainsOptions[os.Args[1]] && helpWanted(os.Args[2:]) {
 			fmt.Println(helpText(os.Args[1], os.Args[2:]))
 			return
 		}

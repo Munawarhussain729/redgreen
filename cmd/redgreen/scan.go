@@ -50,10 +50,9 @@ const scanUsage = "usage: redgreen scan [--scanner-timeout duration] <dir>"
 
 func runScan(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	timeout := fs.Duration("scanner-timeout", stage1.DefaultToolTimeout, "time limit for each scanner (default 10m)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, done := parseFlags(fs, scanUsage, args); done {
+		return code
 	}
 	if fs.NArg() != 1 || *timeout <= 0 {
 		fmt.Fprintln(os.Stderr, scanUsage)
