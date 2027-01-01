@@ -15,6 +15,8 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
+const mcpUsage = "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-verify] [--scanner-timeout duration] [--test-timeout duration]"
+
 func runMCP(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -27,7 +29,7 @@ func runMCP(ctx context.Context, args []string) int {
 		return 2
 	}
 	if fs.NArg() != 0 || *timeout <= 0 || *testTimeout <= 0 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen mcp [--root dir] [--allow-triage] [--allow-verify] [--scanner-timeout duration] [--test-timeout duration]")
+		fmt.Fprintln(os.Stderr, mcpUsage)
 		return 2
 	}
 	base := *root

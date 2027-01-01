@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	sandboxUsage    = "usage: redgreen sandbox install [--allow-url-dependencies] <dir> | redgreen sandbox run <dir>"
-	allowURLDepFlag = "--allow-url-dependencies"
+	sandboxUsage        = "usage: redgreen sandbox install [--allow-url-dependencies] <dir> | redgreen sandbox run <dir>"
+	sandboxInstallUsage = "usage: redgreen sandbox install [--allow-url-dependencies] <dir>"
+	sandboxRunUsage     = "usage: redgreen sandbox run <dir>"
+	allowURLDepFlag     = "--allow-url-dependencies"
 )
 
 // runSandbox is opt-in: scan, prove and lock never reach it.

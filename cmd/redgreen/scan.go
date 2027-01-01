@@ -46,6 +46,8 @@ func notRunReason(tool string) string {
 	return "no matching files"
 }
 
+const scanUsage = "usage: redgreen scan [--scanner-timeout duration] <dir>"
+
 func runScan(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -54,7 +56,7 @@ func runScan(ctx context.Context, args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen scan [--scanner-timeout duration] <dir>")
+		fmt.Fprintln(os.Stderr, scanUsage)
 		return 2
 	}
 	s, err := scanDirWithTimeout(ctx, fs.Arg(0), *timeout)
