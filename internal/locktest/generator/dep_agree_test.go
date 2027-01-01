@@ -23,7 +23,7 @@ func TestDepVersionAgreesWithOracle(t *testing.T) {
 			map[string]string{"fixedVersions": "2.0.2,3.0.1"}, true},
 		{"npm-shrinkwrap short of its own fix", "npm-shrinkwrap.json", lock,
 			map[string]string{"fixedVersions": "2.0.2,3.0.1"}, true},
-		{"npm-shrinkwrap at its fix", "npm-shrinkwrap.json", "{\n  \\\"packages\\\": {\n    \\\"node_modules/a\\\": {\n      \\\"version\\\": \\\"2.0.2\\\"\n    }\n  }\n}\n", nil, false},
+		{"npm-shrinkwrap at its fix", "npm-shrinkwrap.json", "{\n  \"packages\": {\n    \"node_modules/a\": {\n      \"version\": \"2.0.2\"\n    }\n  }\n}\n", nil, false},
 		{"go.mod exclude is not the pin", "go.mod", "require a v2.0.2\nexclude a v1.0.0\nexclude a v0.1.0\n", nil, false},
 		{"go.mod reads the require line", "go.mod", "require a v2.0.2\nexclude a v1.0.0\n", nil, false},
 		{"loosened to a vulnerable floor", "requirements.txt", "a>=1.0\n", nil, true},
