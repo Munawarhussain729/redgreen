@@ -223,6 +223,26 @@ base == "Pipfile.lock" {
   }
   next
 }
+base == "composer.lock" {
+  # every packages and packages-dev entry names its package before its version
+  if (match($0, /^[ \t]*"name"[ \t]*:[ \t]*"[^"]+"/)) {
+    cur = $0
+    sub(/^[ \t]*"name"[ \t]*:[ \t]*"/, "", cur)
+    sub(/".*$/, "", cur)
+    next
+  }
+  if (!match($0, /^[ \t]*"version"[ \t]*:[ \t]*"[^"]+"/)) next
+  val = $0
+  sub(/^[ \t]*"version"[ \t]*:[ \t]*"/, "", val)
+  sub(/".*$/, "", val)
+  if (cur != pkg) { cur = ""; next }
+  cur = ""
+  v = ver(val)
+  # a branch alias such as dev-main pins no comparable version: stay red
+  if (v == "") { print (lo == "" ? "0" : lo); exit }
+  print v
+  exit
+}
 base == "package.json" {
   # a manifest may hold many pairs on one line, so look at each of them
   rest = $0
