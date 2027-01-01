@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: Munawarhussain729/redgreen@v0.7.1
+      - uses: Munawarhussain729/redgreen@v0.7.2
         with:
           path: .
 ```
