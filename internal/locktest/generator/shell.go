@@ -2,7 +2,6 @@ package generator
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -216,8 +215,25 @@ END {
   print n
 }`
 
-// skippedDirs are left out when looking for a renamed file's content.
-const skippedDirs = "--exclude-dir=.git --exclude-dir=.redgreen --exclude-dir=node_modules"
+// treeCountFunc defines tree_count, which prints how many lines under the
+// current folder match a pattern; the first argument is E for a regex or F
+// for fixed text. It uses find because BusyBox grep has no --exclude-dir. A
+// tool that is missing or rejects the pattern is an error, never a count of 0.
+const treeCountFunc = `tree_count() {
+  command -v find >/dev/null || { echo "find is not installed" >&2; exit 2; }
+  rc=0
+  LC_ALL=C grep "-$1" -- "$2" /dev/null || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    exit "$rc"
+  fi
+  # BusyBox grep cannot skip binary files, so there they are searched too
+  text=""
+  if echo x | grep -qI x 2>/dev/null; then
+    text="-I"
+  fi
+  echo $(($(LC_ALL=C find . -type d \( -name .git -o -name .redgreen -o -name node_modules \) -prune -o -type f -exec grep "-h$1" $text -- "$2" {} + 2>/dev/null | wc -l)))
+}
+`
 
 // flaggedLine returns the trimmed text of the 1-based line in dir/path for
 // exact-line moved checks, or "" when unavailable or containing a secret.
@@ -241,16 +257,16 @@ func flaggedLine(dir, path string, line int) string {
 }
 
 // matchesElsewhere counts the lines outside path that already match
-// pattern, with the same grep the script runs.
+// pattern, with the same shell function the script runs.
 func matchesElsewhere(dir, path, pattern string, fixed bool) int {
 	data, err := projectfile.ReadRegular(dir, path)
 	if err != nil {
 		return 0
 	}
 	var re *regexp.Regexp
-	flag := "-rhEI"
+	mode := "E"
 	if fixed {
-		flag = "-rhFI"
+		mode = "F"
 	} else {
 		var err error
 		re, err = regexp.Compile(pattern)
@@ -258,18 +274,23 @@ func matchesElsewhere(dir, path, pattern string, fixed bool) int {
 			return 0
 		}
 	}
-	args := append([]string{flag}, strings.Fields(skippedDirs)...)
-	cmd := exec.Command("grep", append(args, "--", pattern, ".")...)
+	cmd := exec.Command("sh", "-c", treeCountFunc+`tree_count "$1" "$2"`, "sh", mode, pattern)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, _ := cmd.Output() // grep exits 1 when nothing matches
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	total, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
 	here := 0
 	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		if fixed && strings.Contains(line, pattern) || !fixed && re.MatchString(line) {
 			here++
 		}
 	}
-	return max(strings.Count(string(out), "\n")-here, 0)
+	return max(total-here, 0)
 }
 
 // presentScript exits non-zero while more than allowed lines of path match
@@ -289,6 +310,7 @@ func presentScript(id, kind, path, pattern, movedPattern string, movedFixed bool
 		fmt.Fprintf(&b, "moved=%s\n", shellQuote(movedPattern))
 		movedRef = `"$moved"`
 	}
+	b.WriteString(treeCountFunc)
 	b.WriteString(`if [ -f "$file" ]; then
   status=0
   count=$(LC_ALL=C grep -Ec -- "$pattern" "$file") || status=$?
@@ -307,12 +329,12 @@ func presentScript(id, kind, path, pattern, movedPattern string, movedFixed bool
 	b.WriteString("  fi\n")
 	fmt.Fprintf(&b, "  status=0\n  here=$(LC_ALL=C grep -%sc -- %s \"$file\") || status=$?\n", mode, movedRef)
 	b.WriteString("  if [ \"$status\" -gt 1 ]; then\n    exit \"$status\"\n  fi\n")
-	fmt.Fprintf(&b, "  tree=$(($(LC_ALL=C grep -rh%sI %s -- %s . 2>/dev/null | wc -l)))\n", mode, skippedDirs, movedRef)
+	fmt.Fprintf(&b, "  tree=$(tree_count %s %s)\n", mode, movedRef)
 	b.WriteString("  outside=$((tree - here))\n")
 	fmt.Fprintf(&b, "  if [ \"$outside\" -gt %d ]; then\n", elsewhere)
 	fmt.Fprintf(&b, "    echo %s >&2\n", shellQuote("file moved, "+found))
 	b.WriteString("    exit 1\n  fi\nelse\n")
-	fmt.Fprintf(&b, "  count=$(($(LC_ALL=C grep -rh%sI %s -- %s . 2>/dev/null | wc -l)))\n", mode, skippedDirs, movedRef)
+	fmt.Fprintf(&b, "  count=$(tree_count %s %s)\n", mode, movedRef)
 	// the file is gone, so the allowance counted in it no longer applies:
 	// any copy beyond the ones already outside it is the flagged code moved
 	fmt.Fprintf(&b, "  if [ \"$count\" -gt %d ]; then\n", elsewhere)

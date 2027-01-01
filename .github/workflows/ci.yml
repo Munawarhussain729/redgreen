@@ -39,6 +39,28 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+  # The saved tests are plain shell, so they must also work with BusyBox tools.
+  alpine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Run the lock tests in Alpine
+        env:
+          IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+        run: |
+          for pkg in internal/locktest internal/locktest/generator; do
+            CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/lock.test" "./$pkg"
+            docker run --rm --network none -v "$PWD:/src:ro" -v "$RUNNER_TEMP/lock.test:/lock.test:ro" \
+              -w "/src/$pkg" "$IMAGE" /lock.test
+          done
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -71,17 +93,18 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   test:
-    needs: [unit, lint, govulncheck]
+    needs: [unit, alpine, lint, govulncheck]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to succeed
         env:
           UNIT: ${{ needs.unit.result }}
+          ALPINE: ${{ needs.alpine.result }}
           LINT: ${{ needs.lint.result }}
           VULNCHECK: ${{ needs.govulncheck.result }}
         run: |
-          if [ "$UNIT" != "success" ] || [ "$LINT" != "success" ] || [ "$VULNCHECK" != "success" ]; then
-            echo "unit=$UNIT lint=$LINT govulncheck=$VULNCHECK" >&2
+          if [ "$UNIT" != "success" ] || [ "$ALPINE" != "success" ] || [ "$LINT" != "success" ] || [ "$VULNCHECK" != "success" ]; then
+            echo "unit=$UNIT alpine=$ALPINE lint=$LINT govulncheck=$VULNCHECK" >&2
             exit 1
           fi
