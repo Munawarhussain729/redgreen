@@ -12,6 +12,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/mcp"
 	"github.com/Munawarhussain729/redgreen/internal/sarif"
+	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
 func newToolServer(t *testing.T, root string, allowTriage, allowVerify bool) *mcp.Server {
@@ -20,7 +21,7 @@ func newToolServer(t *testing.T, root string, allowTriage, allowVerify bool) *mc
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range mcpTools(allowTriage, allowVerify) {
+	for _, tool := range mcpTools(allowTriage, allowVerify, stage1.DefaultToolTimeout) {
 		s.Register(tool)
 	}
 	return s

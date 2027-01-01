@@ -45,7 +45,7 @@ func TestScanFailsWhenScannersUnavailableKeepsReport(t *testing.T) {
 func TestMCPScanFailsWhenScannersUnavailable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
-	if _, err := toolScan(context.Background(), dir, nil); err == nil {
+	if _, err := toolScan(stage1.DefaultToolTimeout)(context.Background(), dir, nil); err == nil {
 		t.Fatal("MCP scan with no scanners available returned nil error")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".redgreen", "findings.sarif")); !os.IsNotExist(err) {

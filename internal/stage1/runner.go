@@ -62,11 +62,16 @@ func NewRunner(d DockerClient, c *Cache) *Runner {
 		docker:        d,
 		cache:         c,
 		tools:         tools,
-		toolTimeout:   defaultToolTimeout,
+		toolTimeout:   DefaultToolTimeout,
 		commitHash:    gitHead,
 		fetchRegistry: fetchRegistryRules,
 		now:           time.Now,
 	}
+}
+
+// SetToolTimeout changes the per-scanner limit, including image pulls and setup.
+func (r *Runner) SetToolTimeout(timeout time.Duration) {
+	r.toolTimeout = timeout
 }
 
 // Run scans dir with every tool and returns the merged result.
@@ -147,7 +152,7 @@ const maxParallelTools = 3
 
 // Allow cold image and vulnerability database downloads as well as a scan.
 // Each scanner gets the full budget after acquiring its parallelism slot.
-const defaultToolTimeout = 10 * time.Minute
+const DefaultToolTimeout = 10 * time.Minute
 
 type toolOutcome struct {
 	findings []finding.Finding
@@ -162,7 +167,7 @@ func (r *Runner) runTool(ctx context.Context, t toolSpec, src, commit string) ([
 	fs, err := r.runToolWithContext(ctx, t, src, commit)
 	switch ctx.Err() {
 	case context.DeadlineExceeded:
-		return nil, fmt.Errorf("%s timed out: %w", t.name, ctx.Err())
+		return nil, fmt.Errorf("%s timed out (raise the limit with --scanner-timeout): %w", t.name, ctx.Err())
 	case context.Canceled:
 		return nil, fmt.Errorf("%s canceled: %w", t.name, ctx.Err())
 	}

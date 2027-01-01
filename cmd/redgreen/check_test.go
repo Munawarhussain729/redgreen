@@ -11,6 +11,7 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/locktest"
 	"github.com/Munawarhussain729/redgreen/internal/proof"
+	"github.com/Munawarhussain729/redgreen/internal/stage1"
 )
 
 const (
@@ -236,7 +237,7 @@ func TestMCPCheckIsGatedByAllowVerify(t *testing.T) {
 	}
 	names := func(allowVerify bool) []string {
 		var out []string
-		for _, tool := range mcpTools(false, allowVerify) {
+		for _, tool := range mcpTools(false, allowVerify, stage1.DefaultToolTimeout) {
 			out = append(out, tool.Name)
 		}
 		return out
@@ -264,5 +265,24 @@ func TestPrintCheckListsFailuresWithLocation(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestCheckRejectsInvalidScannerTimeout(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"--scanner-timeout=0s", dir}, {"--scanner-timeout", "-1m", dir}, {"--scanner-timeout=later", dir}, {dir, "--scanner-timeout"},
+	} {
+		if code := runCheck(context.Background(), args); code != 2 {
+			t.Errorf("check %q = %d, want usage error 2", args, code)
+		}
+	}
+	for name, run := range map[string]func(context.Context, []string) int{"scan": runScan, "baseline": runBaseline} {
+		if code := run(context.Background(), []string{"--scanner-timeout=0s", dir}); code != 2 {
+			t.Errorf("%s with a zero timeout = %d, want usage error 2", name, code)
+		}
+	}
+	if code := runMCP(context.Background(), []string{"--scanner-timeout=0s"}); code != 2 {
+		t.Errorf("mcp with a zero timeout = %d, want usage error 2", code)
 	}
 }
