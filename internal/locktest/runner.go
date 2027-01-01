@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Munawarhussain729/redgreen/internal/finding"
 	"github.com/Munawarhussain729/redgreen/internal/locktest/store"
@@ -21,9 +22,11 @@ import (
 )
 
 const (
-	testsDir  = ".redgreen/tests"
-	stateFile = ".redgreen/tests/status.json"
-	scanFile  = ".redgreen/findings.sarif"
+	testsDir               = ".redgreen/tests"
+	stateFile              = ".redgreen/tests/status.json"
+	scanFile               = ".redgreen/findings.sarif"
+	defaultTestTimeout     = 30 * time.Second
+	defaultTestOutputLimit = 64 * 1024 // combined stdout and stderr
 )
 
 // State is the observed colour of a saved test: red while the issue is
@@ -71,6 +74,33 @@ type Report struct {
 type executor func(ctx context.Context, dir string, argv []string) (int, string, error)
 
 func shellExecutor(ctx context.Context, dir string, argv []string) (int, string, error) {
+	return shellWithLimits(ctx, dir, argv, defaultTestTimeout, defaultTestOutputLimit)
+}
+
+// limitedOutput keeps the prefix for diagnostics and cancels the command
+// as soon as its combined stdout and stderr would exceed the limit.
+type limitedOutput struct {
+	buf      bytes.Buffer
+	limit    int
+	exceeded bool
+	cancel   context.CancelFunc
+}
+
+func (w *limitedOutput) Write(p []byte) (int, error) {
+	remaining := w.limit - w.buf.Len()
+	if len(p) > remaining {
+		w.buf.Write(p[:remaining])
+		w.exceeded = true
+		w.cancel()
+	} else {
+		w.buf.Write(p)
+	}
+	// Consume the entire write even when truncated so the copy loop
+	// cannot turn the limit into an unrelated short-write error.
+	return len(p), nil
+}
+
+func shellWithLimits(ctx context.Context, dir string, argv []string, timeout time.Duration, maxOutput int) (int, string, error) {
 	if len(argv) == 0 {
 		return 0, "", fmt.Errorf("empty test command")
 	}
@@ -81,21 +111,36 @@ func shellExecutor(ctx context.Context, dir string, argv []string) (int, string,
 		return 0, "", fmt.Errorf("create test home: %w", err)
 	}
 	defer os.RemoveAll(home)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	// Bound waits even if a descendant keeps a pipe open after the
+	// shell exits. On supported systems cancellation also kills the
+	// process group, not just the shell.
+	cmd.WaitDelay = time.Second
+	configureTestProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = testEnv(home)
-	var out bytes.Buffer
+	out := limitedOutput{limit: maxOutput, cancel: cancel}
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err = cmd.Run()
+	if out.exceeded {
+		return 0, out.buf.String(), fmt.Errorf("test exceeded output limit (%d bytes)", maxOutput)
+	}
 	if err == nil {
-		return 0, out.String(), nil
+		return 0, out.buf.String(), nil
+	}
+	// A killed test is not evidence that the issue is still present.
+	// Preserve cancellation/deadline errors rather than saving a red test.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return 0, out.buf.String(), fmt.Errorf("test did not complete (time limit %s): %w", timeout, ctxErr)
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return ee.ExitCode(), out.String(), nil
+		return ee.ExitCode(), out.buf.String(), nil
 	}
-	return 0, out.String(), err
+	return 0, out.buf.String(), err
 }
 
 // testEnv is all a saved test gets: an empty HOME and a few variables. The

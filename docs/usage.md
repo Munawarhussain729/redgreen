@@ -62,7 +62,9 @@ guess. On a fresh checkout with no `.redgreen/`, `check` finds no saved tests an
 findings only.
 
 Saved tests are shell scripts, so running `check` or `lock --verify` runs code from the
-repository with your permissions. Each script gets an empty `HOME` and a short environment
+repository with your permissions. Each test has a 30-second timeout and a 64 KiB combined stdout/stderr limit.
+Exceeding either limit is an execution error, not a red or green result; the error names the test.
+Each script gets an empty `HOME` and a short environment
 (`PATH`, `TMPDIR`, `LANG`, `LC_ALL`). A child process can still read its parent's environment,
 so that is not a sandbox. Before either command runs scripts, it prints a warning that names
 `.redgreen/tests/`. On a repository you did not write, use `--no-verify`. A symbolic link in
