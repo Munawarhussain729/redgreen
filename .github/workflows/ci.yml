@@ -68,7 +68,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Check for known vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   test:
     needs: [unit, lint, govulncheck]
