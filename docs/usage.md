@@ -61,6 +61,11 @@ covers. If the tests are committed without `status.json`, `check` exits `2` rath
 guess. On a fresh checkout with no `.redgreen/`, `check` finds no saved tests and judges
 findings only.
 
+Scanner SARIF reports are limited to 256 MiB each. A larger report marks that scanner as
+skipped, so it cannot make the scan appear complete. The MCP stdio server accepts request
+lines up to 4 MiB; it reports an oversized line as an invalid request and continues with
+the next line.
+
 Saved tests are shell scripts, so running `check` or `lock --verify` runs code from the
 repository with your permissions. Each test has a 30-second timeout and a 64 KiB combined stdout/stderr limit.
 Exceeding either limit is an execution error, not a red or green result; the error names the test.

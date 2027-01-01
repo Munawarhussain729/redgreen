@@ -105,6 +105,28 @@ func TestPing(t *testing.T) {
 	}
 }
 
+func TestServeRequestLineSizeLimit(t *testing.T) {
+	s := newTestServer(t, t.TempDir())
+	base := request("1", "ping", "")
+	exact := strings.TrimSuffix(base, "\n") + strings.Repeat(" ", maxRequestLineSize-len(strings.TrimSuffix(base, "\n"))) + "\n"
+	resps := serve(t, s, exact)
+	if len(resps) != 1 || resps[0]["result"] == nil {
+		t.Fatalf("exact limit response: %v", resps)
+	}
+	over := strings.TrimSuffix(base, "\n") + strings.Repeat(" ", maxRequestLineSize-len(strings.TrimSuffix(base, "\n"))+1) + "\n"
+	resps = serve(t, s, over+request("2", "ping", ""))
+	if len(resps) != 2 {
+		t.Fatalf("responses after oversized line: %v", resps)
+	}
+	errObj, ok := resps[0]["error"].(map[string]any)
+	if !ok || !strings.Contains(errObj["message"].(string), "4194304 bytes") {
+		t.Fatalf("oversized response: %v", resps[0])
+	}
+	if resps[1]["id"] != float64(2) || resps[1]["result"] == nil {
+		t.Fatalf("following request response: %v", resps[1])
+	}
+}
+
 func TestNotificationsGetNoAnswer(t *testing.T) {
 	s := newTestServer(t, t.TempDir())
 	input := `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +

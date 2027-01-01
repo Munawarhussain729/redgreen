@@ -55,6 +55,7 @@ type Runner struct {
 	// behind the pinned opengrep ruleset, see registry.go.
 	fetchRegistry registryFetch
 	now           func() time.Time
+	reportLimit   int64
 }
 
 func NewRunner(d DockerClient, c *Cache) *Runner {
@@ -66,6 +67,7 @@ func NewRunner(d DockerClient, c *Cache) *Runner {
 		commitHash:    gitHead,
 		fetchRegistry: fetchRegistryRules,
 		now:           time.Now,
+		reportLimit:   maxSARIFReportSize,
 	}
 }
 
@@ -270,7 +272,10 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 		return nil, err
 	}
 
-	fs, parsed, err := collectSARIF(outDir)
+	fs, parsed, err := collectSARIF(outDir, r.reportLimit)
+	if errors.Is(err, errReportTooLarge) {
+		return nil, err
+	}
 	if len(fs) == 0 {
 		if runErr != nil && t.empty != "" && strings.Contains(runErr.Error(), t.empty) {
 			return nil, nil
@@ -365,9 +370,31 @@ func (r *Runner) pinRegistry(ctx context.Context) (string, string, error) {
 	return pinRegistryRules(ctx, filepath.Join(root, "opengrep-registry"), r.now(), r.fetchRegistry)
 }
 
+const maxSARIFReportSize int64 = 256 << 20
+
+var errReportTooLarge = errors.New("SARIF report exceeds the size limit")
+
+// readReport reads one report, or fails with errReportTooLarge.
+func readReport(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w of %d bytes", errReportTooLarge, limit)
+	}
+	return data, nil
+}
+
 // collectSARIF parses every *.sarif file a tool dropped in its out dir
-// and reports how many of them parsed.
-func collectSARIF(dir string) ([]finding.Finding, int, error) {
+// and reports how many of them parsed. A report over limit fails the whole
+// tool: its findings are not known, so the scan is not clean.
+func collectSARIF(dir string, limit int64) ([]finding.Finding, int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, 0, err
@@ -379,7 +406,10 @@ func collectSARIF(dir string) ([]finding.Finding, int, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sarif") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := readReport(filepath.Join(dir, e.Name()), limit)
+		if errors.Is(err, errReportTooLarge) {
+			return nil, 0, err
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
