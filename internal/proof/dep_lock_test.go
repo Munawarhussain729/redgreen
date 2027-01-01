@@ -40,6 +40,9 @@ func TestDepLockfileFormats(t *testing.T) {
 		}
 		return s
 	}
+	composer := func(version string) string {
+		return "{\n    \"packages\": [\n        {\n            \"name\": \"guzzlehttp/promises\",\n            \"version\": \"1.5.2\"\n        },\n        {\n            \"name\": \"guzzlehttp/guzzle\",\n            \"version\": \"" + version + "\"\n        }\n    ],\n    \"packages-dev\": [\n        {\n            \"name\": \"phpunit/phpunit\",\n            \"version\": \"9.5.0\"\n        }\n    ]\n}\n"
+	}
 
 	cases := []lockCase{
 		{"pnpm copy still vulnerable", "pnpm-lock.yaml", "lodash", "4.17.21", "4.17.20",
@@ -73,6 +76,16 @@ func TestDepLockfileFormats(t *testing.T) {
 			cargo("0.10.60", "0.10.66"), VerdictRefuted},
 		{"cargo package removed", "Cargo.lock", "openssl", "0.10.60", "0.10.30",
 			"version = 3\n\n[[package]]\nname = \"zlib\"\nversion = \"1.0.0\"\n", VerdictRefuted},
+		{"composer pin still vulnerable", "composer.lock", "guzzlehttp/guzzle", "7.4.5", "7.4.0",
+			composer("7.4.0"), VerdictConfirmed},
+		{"composer pin on a leading v is compared", "composer.lock", "guzzlehttp/guzzle", "7.4.5", "7.4.0",
+			composer("v7.4.0"), VerdictConfirmed},
+		{"composer pin at its fix", "composer.lock", "guzzlehttp/guzzle", "7.4.5", "7.4.0",
+			composer("7.4.5"), VerdictRefuted},
+		{"composer branch alias is not comparable", "composer.lock", "guzzlehttp/guzzle", "7.4.5", "7.4.0",
+			composer("dev-main"), VerdictInconclusive},
+		{"composer package removed", "composer.lock", "guzzlehttp/guzzle", "7.4.5", "7.4.0",
+			"{\n    \"packages\": [\n        {\n            \"name\": \"guzzlehttp/promises\",\n            \"version\": \"1.5.2\"\n        }\n    ]\n}\n", VerdictRefuted},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -92,7 +105,7 @@ func TestDepLockfileFormats(t *testing.T) {
 }
 
 func TestDepSupportsNewLockfiles(t *testing.T) {
-	for _, path := range []string{"pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock", "Cargo.lock"} {
+	for _, path := range []string{"pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock", "Cargo.lock", "composer.lock"} {
 		if !(depOracle{}).Supports(depFinding("osv-scanner", path, "")) {
 			t.Errorf("Supports(%s) = false, want true", path)
 		}

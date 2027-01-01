@@ -9,6 +9,7 @@ func FuzzManifestVersion(f *testing.F) {
 	f.Add([]byte("github.com/x/y v1.2.3 h1:abc=\n"), "go.sum", "github.com/x/y")
 	f.Add([]byte("requests==2.19.0\n"), "requirements.txt", "requests")
 	f.Add([]byte(`{"default":{"requests":{"version":"2.19.0"}}}`), "Pipfile.lock", "requests")
+	f.Add([]byte(`{"packages":[{"name":"guzzlehttp/guzzle","version":"7.4.0"}]}`), "composer.lock", "guzzlehttp/guzzle")
 	f.Fuzz(func(t *testing.T, data []byte, base, pkg string) {
 		_, _, _ = manifestVersion(data, base, pkg)
 	})

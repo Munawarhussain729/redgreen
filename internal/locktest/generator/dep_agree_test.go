@@ -48,6 +48,11 @@ func TestDepVersionAgreesWithOracle(t *testing.T) {
 		{"uv fixed copies", "uv.lock", "[[package]]\nname = \"a\"\nversion = \"2.0.2\"\n\n[[package.wheels]]\nurl = \"x\"\n", nil, false},
 		{"cargo copy below its fix", "Cargo.lock", "[[package]]\nname = \"a\"\nversion = \"2.0.2\"\n\n[[package]]\nname = \"a\"\nversion = \"1.9.0\"\n", nil, true},
 		{"cargo removed", "Cargo.lock", "[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n", nil, false},
+		{"composer pin below its fix", "composer.lock", "{\n  \"packages\": [\n    {\n      \"name\": \"a\",\n      \"version\": \"2.0.1\"\n    }\n  ]\n}\n", nil, true},
+		{"composer pin at its fix", "composer.lock", "{\n  \"packages\": [\n    {\n      \"name\": \"a\",\n      \"version\": \"2.0.2\"\n    }\n  ]\n}\n", nil, false},
+		{"composer leading v at its fix", "composer.lock", "{\n  \"packages-dev\": [\n    {\n      \"name\": \"a\",\n      \"version\": \"v2.0.2\"\n    }\n  ]\n}\n", nil, false},
+		{"composer branch alias is unproven", "composer.lock", "{\n  \"packages\": [\n    {\n      \"name\": \"a\",\n      \"version\": \"dev-main\"\n    }\n  ]\n}\n", nil, true},
+		{"composer removed", "composer.lock", "{\n  \"packages\": []\n}\n", nil, false},
 	} {
 		files := map[string]string{"path": c.file, "package": "a", "range": "0..1.0.0", "fixed": "2.0.2"}
 		for k, v := range c.extra {

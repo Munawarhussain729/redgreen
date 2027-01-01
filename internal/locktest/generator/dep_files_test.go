@@ -28,6 +28,9 @@ func TestDepVersionPerFileType(t *testing.T) {
 		{"Pipfile.lock", "flask", "flask-cors", func(v string) string {
 			return "{\n  \"default\": {\n    \"flask-cors\": {\n      \"version\": \"==9.0.0\"\n    },\n    \"flask\": {\n      \"hashes\": [],\n      \"version\": \"==" + v + "\"\n    }\n  }\n}\n"
 		}},
+		{"composer.lock", "acme/http", "acme/http-client", func(v string) string {
+			return "{\n  \"packages\": [\n    {\n      \"name\": \"acme/http-client\",\n      \"version\": \"9.0.0\"\n    },\n    {\n      \"name\": \"acme/http\",\n      \"version\": \"" + v + "\"\n    }\n  ]\n}\n"
+		}},
 	} {
 		test, err := New().Generate(context.Background(), "", finding.Finding{ID: "f"}, proof.Result{
 			Reproducer: &proof.Reproducer{Kind: "dep-version", Files: map[string]string{

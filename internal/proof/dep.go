@@ -38,6 +38,7 @@ var depManifests = map[string]bool{
 	"poetry.lock":       true,
 	"uv.lock":           true,
 	"Cargo.lock":        true,
+	"composer.lock":     true,
 }
 
 func (depOracle) Supports(f finding.Finding) bool {
@@ -503,6 +504,9 @@ func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
 	case "Pipfile.lock":
 		v, ok := pipfileVersion(data, pkg)
 		return v, ok, ok
+	case "composer.lock":
+		v, ok := composerLockVersion(data, pkg)
+		return v, ok, ok
 	}
 	return "", false, false
 }
@@ -810,6 +814,34 @@ func pipfileVersion(data []byte, pkg string) (string, bool) {
 			if normalizePkgName(name) == want {
 				return strings.TrimPrefix(e.Version, "=="), true
 			}
+		}
+	}
+	return "", false
+}
+
+// composerPackage is one entry of a composer.lock list: the version is a
+// release such as "7.4.0" or "v7.4.0", or a branch alias such as "dev-main"
+// that names no comparable version.
+type composerPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// composerLockVersion reads the version of pkg from a composer.lock, whose
+// packages and packages-dev lists each hold one entry per name. A branch
+// alias is returned as it is written, so the caller can say it is not
+// comparable instead of guessing.
+func composerLockVersion(data []byte, pkg string) (string, bool) {
+	var doc struct {
+		Packages    []composerPackage `json:"packages"`
+		PackagesDev []composerPackage `json:"packages-dev"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return "", false
+	}
+	for _, e := range slices.Concat(doc.Packages, doc.PackagesDev) {
+		if e.Name == pkg && e.Version != "" {
+			return e.Version, true
 		}
 	}
 	return "", false
