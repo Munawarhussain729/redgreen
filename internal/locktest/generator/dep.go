@@ -155,7 +155,7 @@ function ver(s, t) {
   return 0;
 }
 BEGIN { base = file; sub(/^.*\//, "", base); want = normpkg(pkg); best = "" }
-base == "requirements.txt" {
+base ~ /^requirements.*\.txt$/ || base ~ /requirements\.txt$/ {
   line = $0
   sub(/(^|[ \t])#.*/, "", line); sub(/;.*/, "", line); line = trim(line)
   if (line == "" || line ~ /^-/ || !match(line, /^[A-Za-z0-9._-]+/)) next
