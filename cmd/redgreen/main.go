@@ -14,12 +14,53 @@ import (
 
 const usage = "usage: redgreen scan [--scanner-timeout duration] <dir> | triage <dir> | prove <dir> | lock [--verify] [--test-timeout duration] <dir> | report <dir> | baseline [--scanner-timeout duration] <dir> | check [--no-verify] [--scanner-timeout duration] [--test-timeout duration] <dir> | sandbox install [--allow-url-dependencies] <dir> | sandbox run <dir> | mcp [--root dir] [--allow-triage] [--allow-verify] [--scanner-timeout duration] [--test-timeout duration] | version"
 
+// commandUsage is what each command prints when it is asked for help.
+var commandUsage = map[string]string{
+	"scan":     scanUsage,
+	"triage":   triageUsage,
+	"prove":    proveUsage,
+	"lock":     lockUsage,
+	"report":   reportUsage,
+	"baseline": baselineUsage,
+	"check":    checkUsage,
+	"sandbox":  sandboxUsage,
+	"mcp":      mcpUsage,
+	"version":  versionUsage,
+}
+
+// helpWanted reports a -h or --help anywhere in the command's arguments.
+func helpWanted(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+// helpText returns the usage of the command that was asked about, or of the
+// sandbox step when one is named, so `sandbox install --help` stays exact.
+func helpText(command string, args []string) string {
+	if command == "sandbox" {
+		for _, arg := range args {
+			if arg == "install" {
+				return sandboxInstallUsage
+			}
+			if arg == "run" {
+				return sandboxRunUsage
+			}
+		}
+	}
+	return commandUsage[command]
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	if os.Args[1] == "-h" || os.Args[1] == "--help" {
+	// Asking for help is a request, not a mistake: it goes to stdout and exits 0.
+	if arg := os.Args[1]; arg == "-h" || arg == "--help" || arg == "help" {
 		fmt.Println(usage)
 		return
 	}
@@ -39,6 +80,10 @@ func main() {
 		"version":  runVersion,
 	}
 	if run, ok := commands[os.Args[1]]; ok {
+		if helpWanted(os.Args[2:]) {
+			fmt.Println(helpText(os.Args[1], os.Args[2:]))
+			return
+		}
 		// mcp speaks a protocol to another program, so it stays quiet
 		if os.Args[1] != "mcp" {
 			ctx = progress.With(ctx, os.Stderr)

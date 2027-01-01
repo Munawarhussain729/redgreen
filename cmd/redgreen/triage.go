@@ -72,6 +72,8 @@ func (s *triageSummary) text() string {
 		s.Total, proven, s.Triaged, s.Exploitable, s.Dismissed, s.Untriaged, s.Path)
 }
 
+const triageUsage = "usage: redgreen triage [--batch-size N] [--max-calls N] [--local-model M [--ollama-host URL]] <dir>"
+
 func runTriage(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("triage", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -84,7 +86,7 @@ func runTriage(ctx context.Context, args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen triage [--batch-size N] [--max-calls N] [--local-model M [--ollama-host URL]] <dir>")
+		fmt.Fprintln(os.Stderr, triageUsage)
 		return 2
 	}
 

@@ -41,9 +41,11 @@ func (s *reportSummary) text() string {
 		s.Total, s.Confirmed, s.Inconclusive, s.Refuted, s.Dismissed, s.Unproven, s.Triaged, s.Untriaged, s.MarkdownPath, s.SARIFPath)
 }
 
+const reportUsage = "usage: redgreen report <dir>"
+
 func runReport(_ context.Context, args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen report <dir>")
+		fmt.Fprintln(os.Stderr, reportUsage)
 		return 2
 	}
 	s, err := reportDir(args[0])

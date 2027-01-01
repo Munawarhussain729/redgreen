@@ -27,9 +27,11 @@ func (s *proveSummary) text() string {
 		s.Total, s.Confirmed, s.Refuted, s.Inconclusive, s.Path)
 }
 
+const proveUsage = "usage: redgreen prove <dir>"
+
 func runProve(ctx context.Context, args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: redgreen prove <dir>")
+		fmt.Fprintln(os.Stderr, proveUsage)
 		return 2
 	}
 	s, err := proveDir(ctx, args[0])
