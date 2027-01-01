@@ -44,7 +44,22 @@ func (depOracle) Supports(f finding.Finding) bool {
 	if f.Tool != "trivy" && f.Tool != "osv-scanner" {
 		return false
 	}
-	return depManifests[filepath.Base(f.Location.Path)]
+	return isDepManifest(f.Location.Path)
+}
+
+// isDepManifest reports a file the oracle can read a pinned version out of. pip
+// reads its requirement lists under more than one name, so that family is
+// matched by shape and not by the one name in the table.
+func isDepManifest(path string) bool {
+	base := filepath.Base(path)
+	return depManifests[base] || isRequirementsFile(base)
+}
+
+// isRequirementsFile reports the names pip reads as requirement lists:
+// requirements.txt, requirements-dev.txt, dev-requirements.txt and the like.
+func isRequirementsFile(base string) bool {
+	return strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt") ||
+		strings.HasSuffix(base, "requirements.txt")
 }
 
 // Fields trivy writes into result messages; the fallback when they are
@@ -478,14 +493,15 @@ func depReproducer(path, pkg, pinned, fixed string, fixedVersions []string) *Rep
 }
 
 func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
+	if isRequirementsFile(base) {
+		return requirementsVersion(strings.Split(string(data), "\n"), pkg)
+	}
 	switch base {
 	case "go.mod":
 		return goModVersion(data, pkg)
 	case "go.sum":
 		v, ok := goSumVersion(data, pkg)
 		return v, ok, ok
-	case "requirements.txt":
-		return requirementsVersion(strings.Split(string(data), "\n"), pkg)
 	case "package.json":
 		raw, ok := packageJSONVersion(data, pkg)
 		if !ok {

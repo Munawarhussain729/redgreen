@@ -27,6 +27,9 @@ func TestDepSupports(t *testing.T) {
 		{depFinding("osv-scanner", "go.mod", ""), true},
 		{depFinding("trivy", "package-lock.json", ""), true},
 		{depFinding("trivy", "requirements.txt", ""), true},
+		{depFinding("trivy", "requirements-dev.txt", ""), true},
+		{depFinding("osv-scanner", "dev-requirements.txt", ""), true},
+		{depFinding("trivy", "requirements/prod.txt", ""), false},
 		{depFinding("trivy", "Dockerfile", ""), false},
 		{depFinding("checkov", "go.mod", ""), false},
 		{depFinding("gitleaks", "go.sum", ""), false},
@@ -96,6 +99,18 @@ func TestDepProve(t *testing.T) {
 		{
 			name: "requirements pinned vulnerable",
 			path: "requirements.txt", content: reqs,
+			msg:     "Package: requests\nInstalled Version: 2.31.0\nFixed Version: 2.32.0",
+			verdict: VerdictConfirmed, wantReproRange: "0..2.31.0",
+		},
+		{
+			name: "requirements-dev pinned vulnerable",
+			path: "requirements-dev.txt", content: reqs,
+			msg:     "Package: requests\nInstalled Version: 2.31.0\nFixed Version: 2.32.0",
+			verdict: VerdictConfirmed, wantReproRange: "0..2.31.0",
+		},
+		{
+			name: "dev-requirements pinned vulnerable",
+			path: "dev-requirements.txt", content: reqs,
 			msg:     "Package: requests\nInstalled Version: 2.31.0\nFixed Version: 2.32.0",
 			verdict: VerdictConfirmed, wantReproRange: "0..2.31.0",
 		},
