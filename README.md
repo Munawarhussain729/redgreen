@@ -16,7 +16,7 @@ into a small shell test that fails while the bug exists and passes once you fix 
 arm64, with `checksums.txt`. Replace the version and platform in this example:
 
 ```
-VERSION=0.7.1
+VERSION=0.7.2
 PLATFORM=linux_amd64
 BASE=https://github.com/Munawarhussain729/redgreen/releases/download/v$VERSION
 curl -fsSLO "$BASE/redgreen_${VERSION}_${PLATFORM}.tar.gz"
@@ -32,7 +32,7 @@ From v0.7.1, releases carry a build provenance attestation. To check a download 
 gh attestation verify "redgreen_${VERSION}_${PLATFORM}.tar.gz" --repo Munawarhussain729/redgreen
 ```
 
-The latest release is v0.7.1. Changes merged to `main` after a release are not in its binaries
+The latest release is v0.7.2. Changes merged to `main` after a release are not in its binaries
 until the next release. To get them now, build from source:
 
 ```
