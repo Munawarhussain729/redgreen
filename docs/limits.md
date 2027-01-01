@@ -65,8 +65,8 @@
   `lock` again after upgrading.
 - Redaction is pattern-based. A value with no label is removed only when it looks random:
   a base64 value with `+`, `/` or `=`, or a bare token of 20 or more characters with
-  letters, digits and high entropy. A token with a word-like path segment is kept, so a
-  path or package name is not removed. A short or low-entropy value without a label is not
+  letters, digits and high entropy. A token without `+` or `=` that is mostly word-like
+  path segments is kept, so a path or package name is not removed. A short or low-entropy value without a label is not
   removed. A URL password may contain `/`; a port followed by a path is not taken for one.
   Paths, package names, versions and hex hashes are kept where proofs and reports need them,
   though a long mixed-case path with digits can still be replaced in a code snippet.

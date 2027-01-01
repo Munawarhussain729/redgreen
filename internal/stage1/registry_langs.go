@@ -41,7 +41,7 @@ var languageExts = map[string][]string{
 	".cs":         {"csharp"},
 	".kt":         {"kotlin"},
 	".kts":        {"kotlin"},
-	".c":          {"c"},
+	".c":          {"c", "cpp"},
 	".h":          {"c", "cpp"},
 	".cc":         {"c", "cpp"},
 	".cpp":        {"c", "cpp"},
@@ -93,7 +93,9 @@ var ignoredExts = map[string]bool{
 var ignoredNames = map[string]bool{
 	"license": true, "notice": true, "readme": true, "changelog": true,
 	"authors": true, "codeowners": true, ".gitignore": true,
-	".gitattributes": true, ".editorconfig": true, ".dockerignore": true,
+	".gitattributes": true,
+	".npmrc":         true, ".nvmrc": true, ".tool-versions": true, "makefile": true,
+	"go.mod": true, "go.sum": true, ".editorconfig": true, ".dockerignore": true,
 }
 
 // langAliases maps the names rules use for a language to the name in
@@ -122,7 +124,7 @@ func scanLanguages(root string) treeLanguages {
 			return filepath.SkipAll
 		}
 		if d.IsDir() {
-			if p != root && d.Name() == ".git" {
+			if p != root && (d.Name() == ".git" || d.Name() == ".redgreen") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -140,7 +142,7 @@ func scanLanguages(root string) treeLanguages {
 // when the file's type is not known.
 func classifyFile(name string, langs map[string]bool) bool {
 	lower := strings.ToLower(name)
-	if lower == "dockerfile" || strings.HasPrefix(lower, "dockerfile.") || lower == "containerfile" {
+	if lower == "dockerfile" || strings.HasPrefix(lower, "dockerfile.") || lower == "containerfile" || strings.HasPrefix(lower, "containerfile.") {
 		langs["dockerfile"] = true
 		return true
 	}

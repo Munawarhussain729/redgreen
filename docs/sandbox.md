@@ -20,7 +20,8 @@ redgreen sandbox run <dir>       # replay the writes on an internal-only network
   network created with `--internal`, and only the probe reaches it, as the host `app`.
 - Install is the only step with network access. Install scripts are disabled.
 - Install accepts only the public npm registry (`https://registry.npmjs.org/`). It refuses, before
-  any container starts, a `package.json`, `package-lock.json` or `npm-shrinkwrap.json` that names a
+  any container starts, any `package.json` in the project, or a root `package-lock.json` or
+  `npm-shrinkwrap.json`, that names a
   URL, a git address (`git+`, `github:` and similar), a private host, or another registry. A range,
   tag, `npm:` alias, or `file:`/`link:`/`workspace:` path is accepted. Install also ignores the
   project's `.npmrc` and sets npm's registry to the public one, so a config file cannot redirect a scope.
@@ -35,8 +36,8 @@ redgreen sandbox run <dir>       # replay the writes on an internal-only network
 - Not protected, even without the flag: redirects from the registry or a tarball host are followed
   and not checked; a name that resolves to a private address is not blocked; without a lockfile,
   npm picks versions at install time and transitive package metadata is not inspected (only the
-  lockfile's `resolved` fields are checked); and the checks read only `package.json` and the lockfiles,
-  not any other file npm might read. Install is not a sandbox for hostile network traffic.
+  lockfile's `resolved` fields are checked); and the checks read only `package.json` files and the
+  root lockfiles, not any other file npm might read. Install is not a sandbox for hostile network traffic.
 - The staged copy lives in your user cache (`REDGREEN_CACHE_DIR` or the OS cache dir), not in `.redgreen`.
 - Limits: one write per finding, a body of `{}` and path parameters set to `1`, no seeded data,
   and the app must answer on port 3000. Routes mounted under a prefix elsewhere usually come back `inconclusive`.

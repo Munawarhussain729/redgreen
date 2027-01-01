@@ -56,7 +56,7 @@ func splitSpec(s string) (string, string) {
 func pnpmLockVersions(data []byte, pkg string) []string {
 	var out []string
 	section := ""
-	for _, line := range strings.Split(string(data), "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -85,7 +85,7 @@ func pnpmLockVersions(data []byte, pkg string) []string {
 func yarnLockVersions(data []byte, pkg string) []string {
 	var out []string
 	hit := false
-	for _, line := range strings.Split(string(data), "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		if line == "" || line[0] == '#' {
 			continue
 		}

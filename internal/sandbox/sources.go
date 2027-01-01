@@ -36,9 +36,9 @@ var (
 	}
 )
 
-// checkSources rejects a project whose package.json or lockfile would make
-// npm fetch from anywhere but the public npm registry. It does not follow
-// redirects, and it reads only the files named here.
+// checkSources rejects a project whose manifests or lockfiles would make npm
+// fetch from anywhere but the public npm registry. It does not follow
+// redirects.
 func checkSources(dir string, pkg []byte) error {
 	var manifest any
 	if err := json.Unmarshal(pkg, &manifest); err != nil {
@@ -48,20 +48,50 @@ func checkSources(dir string, pkg []byte) error {
 		return foreignSourceError("package.json", bad)
 	}
 	for _, name := range []string{"package-lock.json", "npm-shrinkwrap.json"} {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
+		if err := checkSourceFile(dir, name); err != nil {
+			return err
 		}
+	}
+	// npm also reads the manifests of workspaces and local dependencies.
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return fmt.Errorf("read %s: %w", name, err)
+			return err
 		}
-		var lock any
-		if err := json.Unmarshal(data, &lock); err != nil {
-			return fmt.Errorf("parse %s: %w", name, err)
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".redgreen", "node_modules":
+				if p != dir {
+					return filepath.SkipDir
+				}
+			}
+			return nil
 		}
-		if bad, ok := findForeignSpec(lock, false); ok {
-			return foreignSourceError(name, bad)
+		if d.Name() != "package.json" || !d.Type().IsRegular() || p == filepath.Join(dir, "package.json") {
+			return nil
 		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		return checkSourceFile(dir, rel)
+	})
+}
+
+// checkSourceFile checks one manifest or lockfile, if it is there.
+func checkSourceFile(dir, name string) error {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", name, err)
+	}
+	if bad, ok := findForeignSpec(doc, false); ok {
+		return foreignSourceError(name, bad)
 	}
 	return nil
 }

@@ -297,6 +297,9 @@ func (r *Runner) runToolWithContext(ctx context.Context, t toolSpec, src, commit
 		}
 		return nil, err
 	}
+	if t.name == "trivy" && runErr != nil && damagedTrivyDB(runErr) {
+		r.discardTrivyDB()
+	}
 
 	fs, parsed, err := collectSARIF(outDir, r.reportLimit)
 	if errors.Is(err, errReportTooLarge) {
@@ -379,6 +382,14 @@ func (r *Runner) trivyDBDir() (string, error) {
 		return "", fmt.Errorf("cannot resolve trivy cache dir: %w", err)
 	}
 	return filepath.Join(root, "trivy-db"), nil
+}
+
+// damagedTrivyDB reports whether a failed run may have left a bad database:
+// the container was killed (137), or Trivy could not load or fetch it. Other
+// failures keep the database, which is large to download again.
+func damagedTrivyDB(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "exit status 137") || strings.Contains(msg, "DB error")
 }
 
 // discardTrivyDB removes the vulnerability database after a Trivy run was

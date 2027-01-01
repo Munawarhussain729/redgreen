@@ -89,6 +89,9 @@ func (d *cliDocker) ready(ctx context.Context) error {
 	d.checked = true
 	if err != nil {
 		d.checkErr = fmt.Errorf("docker info: %w", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			d.checkErr = fmt.Errorf("%w: %w", ErrNoDocker, d.checkErr)
+		}
 	}
 	return d.checkErr
 }

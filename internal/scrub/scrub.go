@@ -39,12 +39,13 @@ var (
 	webhook    = regexp.MustCompile(`((?:^|[^A-Za-z0-9.-])hooks\.slack\.com/services/)[0-9A-Za-z/]{20,}`)
 	privateKey = regexp.MustCompile(`-----BEGIN [0-9A-Z ]*PRIVATE KEY-----`)
 	urlCred    = regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^\s]+)(@)`)
+	urlScheme  = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://`)
 	// portPath is a password that starts like "8080/v1": a port and a path,
 	// not a credential, as in http://host:8080/users/@me.
 	portPath = regexp.MustCompile(`^[0-9]+/`)
 	// wordSegment is a path segment a person wrote: lower case, digits, or
 	// one capital at the start. Random base64 rarely matches it.
-	wordSegment = regexp.MustCompile(`^[A-Za-z]?[a-z0-9]+$`)
+	wordSegment = regexp.MustCompile(`^[A-Za-z]?[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
 	// base64 is a run of standard base64 characters with optional padding.
 	base64Run = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`)
 	// assigned matches a value given to a secret-sounding name, quoted or
@@ -62,12 +63,25 @@ func Text(s string) string {
 	if s == "" {
 		return s
 	}
-	s = urlCred.ReplaceAllStringFunc(s, redactURLPassword)
+	s = redactURLPasswords(s)
 	s = vendor.ReplaceAllString(s, Placeholder)
 	s = webhook.ReplaceAllString(s, "${1}"+Placeholder)
 	s = privateKey.ReplaceAllString(s, Placeholder)
 	s = assigned.ReplaceAllStringFunc(s, keepQuotes)
 	return base64Run.ReplaceAllStringFunc(s, redactBase64)
+}
+
+// redactURLPasswords handles each URL on its own, so that the password of one
+// cannot run into the next.
+func redactURLPasswords(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range urlScheme.FindAllStringIndex(s, -1) {
+		b.WriteString(urlCred.ReplaceAllStringFunc(s[last:loc[0]], redactURLPassword))
+		last = loc[0]
+	}
+	b.WriteString(urlCred.ReplaceAllStringFunc(s[last:], redactURLPassword))
+	return b.String()
 }
 
 // redactURLPassword replaces the password of a URL. The password may hold
@@ -134,10 +148,10 @@ func keepQuotes(m string) string {
 }
 
 // isCredentialLike reports whether a bare token has both letters and
-// digits and enough entropy to be random rather than a word. A token with
-// a word-like path segment is a path or package name, not a secret.
+// digits and enough entropy to be random rather than a word. A token that is
+// mostly word-like path segments is a path or package name, not a secret.
 func isCredentialLike(tok string) bool {
-	if hasWordSegment(tok) {
+	if looksLikePath(tok) {
 		return false
 	}
 	var letter, digit bool
@@ -153,18 +167,20 @@ func isCredentialLike(tok string) bool {
 	return letter && digit && entropy(tok) >= entropyFloor
 }
 
-// hasWordSegment reports whether a '/'-separated part of tok, at least
-// three characters long, reads as a word. A token without '/' has none.
-func hasWordSegment(tok string) bool {
-	if !strings.Contains(tok, "/") {
+// looksLikePath reports whether at least half of a '/'-separated token is
+// made of word-like parts. A token with '+' or '=' is encoded data, not a path.
+func looksLikePath(tok string) bool {
+	if !strings.Contains(tok, "/") || strings.ContainsAny(tok, "+=") {
 		return false
 	}
+	words, total := 0, 0
 	for _, seg := range strings.Split(tok, "/") {
+		total += len(seg)
 		if len(seg) >= 3 && wordSegment.MatchString(seg) {
-			return true
+			words += len(seg)
 		}
 	}
-	return false
+	return words*2 >= total
 }
 
 // entropy is the Shannon entropy of s in bits per character.
