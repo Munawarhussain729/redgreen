@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,8 +76,15 @@ type Outcome struct {
 // Install copies the project into .redgreen/sandbox/app and installs its
 // dependencies there with install scripts disabled. This is the only step
 // that reaches the network: the install container uses the default bridge
-// network so npm can fetch packages, and it can reach any host npm can.
+// network so npm can fetch packages. Unless opts allows otherwise, the
+// project must fetch only from the public npm registry, and the container
+// ignores the project's .npmrc and uses that registry.
 func Install(ctx context.Context, dir string, d Docker) error {
+	return InstallWithOptions(ctx, dir, d, InstallOptions{})
+}
+
+// InstallWithOptions is Install with the checks that opts relaxes.
+func InstallWithOptions(ctx context.Context, dir string, d Docker, opts InstallOptions) error {
 	if err := statedir.Check(dir); err != nil {
 		return err
 	}
@@ -86,6 +94,11 @@ func Install(ctx context.Context, dir string, d Docker) error {
 	}
 	if !IsExpress(pkg) {
 		return ErrUnsupported
+	}
+	if !opts.AllowURLDependencies {
+		if err := checkSources(dir, pkg); err != nil {
+			return err
+		}
 	}
 	base, err := sandboxBase(dir)
 	if err != nil {
@@ -101,6 +114,15 @@ func Install(ctx context.Context, dir string, d Docker) error {
 	if err := CopyTree(dir, stage); err != nil {
 		return fmt.Errorf("stage project: %w", err)
 	}
+	registry := ""
+	if !opts.AllowURLDependencies {
+		// A project .npmrc can name another registry for a scope, which an
+		// environment setting does not override, so it is dropped.
+		if err := os.Remove(filepath.Join(stage, ".npmrc")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		registry = publicRegistry
+	}
 
 	install := "npm install --ignore-scripts --no-audit --no-fund"
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
@@ -112,7 +134,7 @@ func Install(ctx context.Context, dir string, d Docker) error {
 	}
 	ictx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	args := installRunArgs(name, stage, userID(), []string{"sh", "-c", install})
+	args := installRunArgs(name, stage, userID(), registry, []string{"sh", "-c", install})
 	_, runErr := d.Output(ictx, args)
 	cleanup(d, name)
 	if runErr != nil {

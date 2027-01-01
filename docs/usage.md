@@ -29,9 +29,18 @@ to run if `.redgreen` or anything inside it is a symlink.
 `--scanner-timeout 20m`) to raise the per-scanner limit from its 10-minute default. The same
 flag is available on `mcp` for its scan and check tools. Values must be positive Go durations.
 
+`lock`, `check`, and `mcp` accept `--test-timeout duration` (default `30s`) to set the time limit
+for each saved test they run. `mcp` applies it to its lock, verify and check tools.
+
 `redgreen baseline <dir>` scans the project and writes `.redgreen-baseline.json` at its root.
 Commit that file. It lists each finding by id, rule and path, never by snippet or value.
 Running it again keeps the `suppress` list. A suppression needs a reason:
+
+Findings that the proof step refutes are not recorded. Dependency findings are proven for
+`go.mod`, `go.sum`, `requirements.txt`, `Pipfile.lock`, `package.json`, `package-lock.json`,
+`pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock` and `Cargo.lock`. The report lists the
+dependency manifests it could not check, and puts malicious packages (`MAL-` advisories) in their
+own section.
 
 ```json
 {
@@ -67,7 +76,7 @@ lines up to 4 MiB; it reports an oversized line as an invalid request and contin
 the next line.
 
 Saved tests are shell scripts, so running `check` or `lock --verify` runs code from the
-repository with your permissions. Each test has a 30-second timeout and a 64 KiB combined stdout/stderr limit.
+repository with your permissions. Each test has a 30-second timeout (`--test-timeout` changes it) and a 64 KiB combined stdout/stderr limit.
 Exceeding either limit is an execution error, not a red or green result; the error names the test.
 Each script gets an empty `HOME` and a short environment
 (`PATH`, `TMPDIR`, `LANG`, `LC_ALL`). A child process can still read its parent's environment,

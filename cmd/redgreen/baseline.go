@@ -10,6 +10,8 @@ import (
 	"github.com/Munawarhussain729/redgreen/internal/scrub"
 
 	"github.com/Munawarhussain729/redgreen/internal/baseline"
+	"github.com/Munawarhussain729/redgreen/internal/finding"
+	"github.com/Munawarhussain729/redgreen/internal/proof"
 	"github.com/Munawarhussain729/redgreen/internal/stage1"
 	"github.com/Munawarhussain729/redgreen/internal/statedir"
 )
@@ -45,8 +47,10 @@ func runBaseline(ctx context.Context, args []string) int {
 }
 
 // baselineDir scans dir and writes dir/.redgreen-baseline.json with every
-// finding it reports. Suppressions in the existing file are kept. An
-// unreadable existing file, or a scan that did not complete, writes nothing.
+// finding the proof step does not refute. Suppressions in the existing file
+// are kept. An unreadable existing file, or a scan that did not complete,
+// writes nothing. The proof step reads each finding's manifest once, so it
+// adds little time to the scan.
 func baselineDir(ctx context.Context, dir string) (*baselineSummary, error) {
 	return baselineDirWithTimeout(ctx, dir, stage1.DefaultToolTimeout)
 }
@@ -62,11 +66,11 @@ func baselineDirWithTimeout(ctx context.Context, dir string, timeout time.Durati
 	if _, err := scanDirWithTimeout(ctx, dir, timeout); err != nil {
 		return nil, err
 	}
-	findings, err := loadFindings(dir)
+	rep, err := proof.NewRunner(proof.Oracles()).Run(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	f := baseline.Build(findings, prev)
+	f := baseline.Build(unrefuted(rep), prev)
 	if err := baseline.Save(dir, f); err != nil {
 		return nil, err
 	}
@@ -75,4 +79,16 @@ func baselineDirWithTimeout(ctx context.Context, dir string, timeout time.Durati
 		Suppressed: len(f.Suppress),
 		Path:       baseline.Path(dir),
 	}, nil
+}
+
+// unrefuted drops the findings the proof step refuted: the baseline accepts
+// what is really there, so a finding the oracle shows is not real stays out.
+func unrefuted(rep *proof.Report) []finding.Finding {
+	out := make([]finding.Finding, 0, len(rep.Findings))
+	for i, f := range rep.Findings {
+		if rep.Results[i].Verdict != proof.VerdictRefuted {
+			out = append(out, f)
+		}
+	}
+	return out
 }

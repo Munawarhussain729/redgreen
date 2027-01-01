@@ -237,7 +237,7 @@ func TestMCPCheckIsGatedByAllowVerify(t *testing.T) {
 	}
 	names := func(allowVerify bool) []string {
 		var out []string
-		for _, tool := range mcpTools(false, allowVerify, stage1.DefaultToolTimeout) {
+		for _, tool := range mcpTools(false, allowVerify, stage1.DefaultToolTimeout, locktest.DefaultTestTimeout) {
 			out = append(out, tool.Name)
 		}
 		return out
@@ -284,5 +284,22 @@ func TestCheckRejectsInvalidScannerTimeout(t *testing.T) {
 	}
 	if code := runMCP(context.Background(), []string{"--scanner-timeout=0s"}); code != 2 {
 		t.Errorf("mcp with a zero timeout = %d, want usage error 2", code)
+	}
+}
+
+func TestTestTimeoutFlagIsValidated(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"--test-timeout=0s", dir}, {"--test-timeout", "-1m", dir}, {"--test-timeout=later", dir}, {dir, "--test-timeout"},
+	} {
+		if code := runCheck(context.Background(), args); code != 2 {
+			t.Errorf("check %q = %d, want usage error 2", args, code)
+		}
+		if code := runLock(context.Background(), args); code != 2 {
+			t.Errorf("lock %q = %d, want usage error 2", args, code)
+		}
+	}
+	if code := runMCP(context.Background(), []string{"--test-timeout=0s"}); code != 2 {
+		t.Errorf("mcp with a zero test timeout = %d, want usage error 2", code)
 	}
 }

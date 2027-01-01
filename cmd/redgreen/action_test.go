@@ -569,3 +569,65 @@ func TestActionOnlyReportsAnExitCodeWhenCheckRan(t *testing.T) {
 		}
 	}
 }
+
+// The validate step stops the job before redgreen runs when scanner-timeout is
+// not a positive Go duration.
+func TestActionValidatesScannerTimeout(t *testing.T) {
+	step := actionStep(t, "Validate inputs")
+	run := func(timeout string) ([]byte, error) {
+		return runStep(t, step, t.TempDir(), []string{
+			"PATH=" + os.Getenv("PATH"),
+			"INPUT_PATH=.",
+			"INPUT_VERIFY=true",
+			"INPUT_UPLOAD_SARIF=true",
+			"INPUT_SCANNER_TIMEOUT=" + timeout,
+		})
+	}
+	for _, timeout := range []string{"", "20m", "1h30m", "1.5h", "500ms"} {
+		if out, err := run(timeout); err != nil {
+			t.Errorf("scanner-timeout %q was rejected: %v\n%s", timeout, err, out)
+		}
+	}
+	for _, timeout := range []string{"0", "0s", "0m0s", "-1m", "20", "m", "later", "1M", "20m;touch x", "1m 2m"} {
+		out, err := run(timeout)
+		if err == nil || !strings.Contains(string(out), "scanner-timeout must be a positive Go duration") {
+			t.Errorf("scanner-timeout %q was not rejected: %v\n%s", timeout, err, out)
+		}
+	}
+}
+
+// The run step passes scanner-timeout to check only when it is set.
+func TestActionRunStepPassesScannerTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		timeout  string
+		wantArgs string
+	}{
+		{"", "check\n.\n"},
+		{"20m", "check\n--scanner-timeout\n20m\n.\n"},
+	} {
+		t.Run("timeout-"+tc.timeout, func(t *testing.T) {
+			dir := t.TempDir()
+			runnerTemp := t.TempDir()
+			argsFile := filepath.Join(dir, "args.txt")
+			fake := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\nexit 0\n"
+			if err := os.WriteFile(filepath.Join(runnerTemp, "redgreen"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runStep(t, actionStep(t, "Run redgreen check"), dir, []string{
+				"PATH=" + os.Getenv("PATH"),
+				"INPUT_PATH=.",
+				"INPUT_VERIFY=true",
+				"INPUT_UPLOAD_SARIF=false",
+				"INPUT_SCANNER_TIMEOUT=" + tc.timeout,
+				"RUNNER_TEMP=" + runnerTemp,
+				"GITHUB_OUTPUT=" + filepath.Join(dir, "output.txt"),
+			})
+			if err != nil {
+				t.Fatalf("step failed: %v\n%s", err, out)
+			}
+			if args, _ := os.ReadFile(argsFile); string(args) != tc.wantArgs {
+				t.Fatalf("args = %q, want %q", args, tc.wantArgs)
+			}
+		})
+	}
+}

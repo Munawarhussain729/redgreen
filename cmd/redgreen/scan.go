@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -82,22 +81,17 @@ func scanDirWithTimeout(ctx context.Context, dir string, timeout time.Duration) 
 		return nil, fmt.Errorf("scan dir: %w", err)
 	}
 	out := filepath.Join(dir, ".redgreen", "findings.sarif")
-	// Check the daemon once rather than attempting and failing every
-	// scanner's image pull when Docker itself is unavailable.
-	if err := exec.CommandContext(ctx, "docker", "info").Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("%s: Docker is required and must be running; check with `docker info`", incompletePrefix(out))
-	}
-	runner := stage1.NewRunner(
-		stage1.NewDocker(),
-		stage1.NewCache(dir),
-	)
+	// The daemon is checked once, by the first scanner that needs it. A scan
+	// served from the cache never touches Docker.
+	docker := stage1.NewDocker()
+	runner := stage1.NewRunner(docker, stage1.NewCache(dir))
 	runner.SetToolTimeout(timeout)
 	res, err := runner.Run(ctx, dir)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Err() == nil && stage1.DaemonErr(docker) != nil {
+		return nil, fmt.Errorf("%s: Docker is required and must be running; check with `docker info`", incompletePrefix(out))
 	}
 	if len(res.Skipped) > 0 {
 		return nil, incompleteError(out, res.Skipped)

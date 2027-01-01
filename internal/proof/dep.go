@@ -1,6 +1,7 @@
 package proof
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,11 @@ var depManifests = map[string]bool{
 	"Pipfile.lock":      true,
 	"package.json":      true,
 	"package-lock.json": true,
+	"pnpm-lock.yaml":    true,
+	"yarn.lock":         true,
+	"poetry.lock":       true,
+	"uv.lock":           true,
+	"Cargo.lock":        true,
 }
 
 func (depOracle) Supports(f finding.Finding) bool {
@@ -126,9 +132,15 @@ func (o depOracle) Prove(ctx context.Context, dir string, f finding.Finding) (Re
 		fixes = append(fixes, meta.fixed)
 	}
 	base := filepath.Base(f.Location.Path)
-	if base == "package-lock.json" {
-		versions := packageLockVersions(data, meta.pkg)
+	if MultiCopyLockfile(base) {
+		versions := lockfileCopies(base, data, meta.pkg)
 		if len(versions) == 0 {
+			if bytes.Contains(data, []byte(meta.pkg)) {
+				// the name is there in a layout the reader does not know
+				res.Verdict = VerdictInconclusive
+				res.Evidence = fmt.Sprintf("%s mentions %s but no pinned version could be read", path, meta.pkg)
+				return res, nil
+			}
 			res.Verdict = VerdictRefuted
 			res.Evidence = fmt.Sprintf("%s no longer pins %s", path, meta.pkg)
 			return res, nil
@@ -432,7 +444,7 @@ func depReproducer(path, pkg, pinned, fixed string, fixedVersions []string) *Rep
 	// A lockfile can hold several release lines of one package, each with
 	// its own fix, so a downgrade must stay red: start at 0 and rely on the
 	// fixed-version rule (including same-major fixed lines).
-	lockfile := filepath.Base(path) == "package-lock.json"
+	lockfile := MultiCopyLockfile(filepath.Base(path))
 	if lockfile {
 		lo = "0"
 	} else if fixed != "" {

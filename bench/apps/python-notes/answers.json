@@ -1,0 +1,17 @@
+{
+  "app": "python-notes",
+  "items": [
+    {"id": "db-password", "class": "secret", "file": "settings.py", "line": 2, "vulnerable": true},
+    {"id": "command-injection", "class": "injection", "file": "app.py", "line": 19, "vulnerable": true},
+    {"id": "uptime-fixed-args", "class": "injection", "file": "app.py", "line": 25, "vulnerable": false},
+    {"id": "sql-concat", "class": "injection", "file": "app.py", "line": 31, "vulnerable": true},
+    {"id": "sql-parameterised", "class": "injection", "file": "app.py", "line": 38, "vulnerable": false},
+    {"id": "path-traversal", "class": "path", "file": "app.py", "line": 44, "vulnerable": true},
+    {"id": "md5-password", "class": "crypto", "file": "app.py", "line": 51, "vulnerable": true},
+    {"id": "sha256-etag", "class": "crypto", "file": "app.py", "line": 56, "vulnerable": false},
+    {"id": "yaml-unsafe-load", "class": "deserialization", "file": "app.py", "line": 61, "vulnerable": true},
+    {"id": "debug-mode", "class": "config", "file": "app.py", "line": 65, "vulnerable": true},
+    {"id": "pyyaml", "class": "dependency", "file": "requirements.txt", "package": "PyYAML", "vulnerable": true},
+    {"id": "six", "class": "dependency", "file": "requirements.txt", "package": "six", "vulnerable": false}
+  ]
+}

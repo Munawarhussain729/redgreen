@@ -397,7 +397,7 @@ func TestRunnerAdvisoryCacheExpires(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	r, cacheDir := newTestRunner(t, fake, specs)
+	r, _ := newTestRunner(t, fake, specs)
 
 	for i := 0; i < 2; i++ {
 		if _, err := r.Run(context.Background(), dir); err != nil {
@@ -410,13 +410,13 @@ func TestRunnerAdvisoryCacheExpires(t *testing.T) {
 		}
 	}
 
-	entries, err := os.ReadDir(filepath.Join(cacheDir, ".redgreen", "cache"))
+	entries, err := os.ReadDir(r.cache.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-25 * time.Hour)
 	for _, entry := range entries {
-		p := filepath.Join(cacheDir, ".redgreen", "cache", entry.Name())
+		p := filepath.Join(r.cache.dir, entry.Name())
 		if err := os.Chtimes(p, old, old); err != nil {
 			t.Fatal(err)
 		}

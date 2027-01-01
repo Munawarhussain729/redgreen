@@ -118,3 +118,55 @@ func TestTextKeepsPathsAndHashes(t *testing.T) {
 		}
 	}
 }
+
+func TestTextRemovesSlashBase64WithoutPadding(t *testing.T) {
+	// base64 with an unencoded '/' and no '+' or '=' padding
+	secret := "b7/Q2m5Zx9Vc1Kp4Tn8Lr3Wd6Ys0HfA"
+	for _, in := range []string{
+		"found " + secret + " in evidence",
+		`"data": "` + secret + `"`,
+	} {
+		if got := Text(in); strings.Contains(got, secret) {
+			t.Errorf("Text kept slash base64: %q", got)
+		}
+	}
+}
+
+func TestTextRemovesURLPasswordWithSlash(t *testing.T) {
+	in := "postgres://app:pa/ss9Qz@db.example.invalid/x"
+	want := "postgres://app:" + Placeholder + "@db.example.invalid/x"
+	if got := Text(in); got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+	if got := Snippet(in); got != want {
+		t.Errorf("Snippet(%q) = %q, want %q", in, got, want)
+	}
+}
+
+func TestTextKeepsPathsPackagesAndPorts(t *testing.T) {
+	for _, in := range []string{
+		"/Users/mac/Projects/redgreen/internal/scrub/scrub.go",
+		"internal/sandbox/args.go:42 uses installRunArgs",
+		"github.com/aws/aws-sdk-go-v2/service/s3",
+		"golang.org/x/net/html/atom",
+		"node_modules/@babel/core/lib/index.js",
+		"@types/node/v18/index.d.ts",
+		"Package '@scope/pkg@1.2.3' is vulnerable",
+		"http://localhost:8080/v1/users/@me",
+		"https://example.com:443/@scope/pkg",
+	} {
+		if got := Text(in); got != in {
+			t.Errorf("Text(%q) = %q, want unchanged", in, got)
+		}
+		if got := Snippet(in); got != in {
+			t.Errorf("Snippet(%q) = %q, want unchanged", in, got)
+		}
+	}
+}
+
+func TestSnippetStillRemovesLowerCaseBareToken(t *testing.T) {
+	in := `const blob = "zk4pq8rw2lmvb7nx3ty9hcjd5fs1"`
+	if got := Snippet(in); strings.Contains(got, "zk4pq8rw2lmvb7nx3ty9hcjd5fs1") {
+		t.Fatalf("Snippet kept lower-case token: %q", got)
+	}
+}

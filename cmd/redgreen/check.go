@@ -29,7 +29,7 @@ const (
 	reasonStillRed   = "saved test still red"
 	reasonNewAndRed  = "new finding; saved test still red"
 	unprovenVerdict  = "unproven"
-	checkUsage       = "usage: redgreen check [--no-verify] [--scanner-timeout duration] <dir>"
+	checkUsage       = "usage: redgreen check [--no-verify] [--scanner-timeout duration] [--test-timeout duration] <dir>"
 )
 
 // Issue is one thing that is still wrong: a finding that is new, or a saved
@@ -64,12 +64,25 @@ type checkSummary struct {
 func runCheck(ctx context.Context, args []string) int {
 	verify := true
 	timeout := stage1.DefaultToolTimeout
+	testTimeout := locktest.DefaultTestTimeout
 	dir := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--no-verify":
 			verify = false
+		case a == "--test-timeout" || strings.HasPrefix(a, "--test-timeout="):
+			value, ok := strings.CutPrefix(a, "--test-timeout=")
+			if !ok && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			d, err := time.ParseDuration(value)
+			if err != nil || d <= 0 {
+				fmt.Fprintln(os.Stderr, "check: --test-timeout needs a positive duration such as 30s")
+				return 2
+			}
+			testTimeout = d
 		case a == "--scanner-timeout" || strings.HasPrefix(a, "--scanner-timeout="):
 			value, ok := strings.CutPrefix(a, "--scanner-timeout=")
 			if !ok && i+1 < len(args) {
@@ -100,7 +113,7 @@ func runCheck(ctx context.Context, args []string) int {
 	if verify {
 		warnSavedTests(os.Stderr, dir, "pass --no-verify")
 	}
-	s, err := checkDirWithTimeout(ctx, dir, verify, timeout)
+	s, err := checkDirWithTimeout(ctx, dir, verify, timeout, testTimeout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "check:", scrub.Line(err.Error()))
 		return 2
@@ -117,10 +130,12 @@ func runCheck(ctx context.Context, args []string) int {
 // complete returns an error, which the CLI maps to exit 2: a baseline never
 // passes a check that did not run.
 func checkDir(ctx context.Context, dir string, verify bool) (*checkSummary, error) {
-	return checkDirWithTimeout(ctx, dir, verify, stage1.DefaultToolTimeout)
+	return checkDirWithTimeout(ctx, dir, verify, stage1.DefaultToolTimeout, locktest.DefaultTestTimeout)
 }
 
-func checkDirWithTimeout(ctx context.Context, dir string, verify bool, timeout time.Duration) (*checkSummary, error) {
+// checkDirWithTimeout is checkDir with a time limit for each scanner and each
+// saved test.
+func checkDirWithTimeout(ctx context.Context, dir string, verify bool, timeout, testTimeout time.Duration) (*checkSummary, error) {
 	if err := statedir.Check(dir); err != nil {
 		return nil, err
 	}
@@ -134,7 +149,7 @@ func checkDirWithTimeout(ctx context.Context, dir string, verify bool, timeout t
 	if _, err := proveDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	states, err := verifyForCheck(ctx, dir, verify)
+	states, err := verifyForCheckWithTimeout(ctx, dir, verify, testTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +168,10 @@ func checkDirWithTimeout(ctx context.Context, dir string, verify bool, timeout t
 // nothing. Tests on disk without status.json are an error: nothing says which
 // finding each one covers, so the check could not judge them.
 func verifyForCheck(ctx context.Context, dir string, verify bool) ([]locktest.Saved, error) {
+	return verifyForCheckWithTimeout(ctx, dir, verify, locktest.DefaultTestTimeout)
+}
+
+func verifyForCheckWithTimeout(ctx context.Context, dir string, verify bool, testTimeout time.Duration) ([]locktest.Saved, error) {
 	if !verify {
 		return nil, nil
 	}
@@ -170,7 +189,7 @@ func verifyForCheck(ctx context.Context, dir string, verify bool) ([]locktest.Sa
 	if err != nil {
 		return nil, err
 	}
-	s, err := lockDir(ctx, dir, true)
+	s, err := lockDirWithTimeout(ctx, dir, true, testTimeout)
 	if err != nil {
 		return nil, err
 	}

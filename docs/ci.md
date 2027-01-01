@@ -14,6 +14,7 @@ complete.
 | `verify`      | `true`  | `true` runs the saved lock tests too; `false` passes `--no-verify`. On pull requests the saved tests come from the base branch |
 | `category`    | `redgreen` | SARIF category. Set a different value for each scan (e.g. `api` and `web`) so uploads do not replace one another. |
 | `upload-sarif`| `true`  | Upload the SARIF report to code scanning (needs `security-events: write`)                |
+| `scanner-timeout` | empty | Time limit for each scanner, a positive Go duration such as `20m` or `1h30m`. Empty keeps redgreen's 10m default. Passed as `--scanner-timeout`; any other value fails the job with exit 2 |
 
 The output `exit-code` holds check's exit code.
 

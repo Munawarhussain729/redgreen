@@ -45,11 +45,11 @@ func (g depVersion) Generate(_ context.Context, _ string, f finding.Finding, res
 	fmt.Fprintf(&b, "lo=%s\n", shellQuote(m[1]))
 	fmt.Fprintf(&b, "hi=%s\n", shellQuote(m[2]))
 	fixed := normalizeFixedVersion(strings.TrimSpace(res.Reproducer.Files["fixed"]))
-	if filepath.Base(r.path) == "package-lock.json" {
+	if proof.MultiCopyLockfile(filepath.Base(r.path)) {
 		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
 		fixedVersions := normalizeFixedVersionList(res.Reproducer.Files["fixedVersions"])
 		fmt.Fprintf(&b, "fixed_versions=%s\n", shellQuote(fixedVersions))
-		b.WriteString(lockfileScript)
+		b.WriteString(copiesScript(filepath.Base(r.path)))
 	} else {
 		fmt.Fprintf(&b, "fixed=%s\n", shellQuote(fixed))
 		b.WriteString(versionScript)
@@ -121,73 +121,6 @@ function comp(x, y,   xn, yn, xt, yt) {
   if (yt == "") return ispre(xt) ? -1 : 1;
   return natcmp(xt, yt);
 }
-`
-
-// lockfileScript reads the version of every copy of the package in a
-// package-lock.json and exits non-zero while any copy is below fixed.
-// A copy is not vulnerable when a fixed version exists for the same major
-// release line and the copy is at/above that fix.
-const lockfileScript = `if [ ! -f "$file" ]; then
-  echo "$file not found; the pin cannot be checked" >&2
-  exit 1
-fi
-sed 's/[{,]/&\
-/g' "$file" | awk -v pkg="$pkg" -v lo="$lo" -v hi="$hi" -v fixed="$fixed" -v fixed_versions="$fixed_versions" '
-` + awkCompare + `function cmp(a, b,   ai, bi, n, m, i, r) {
-  n = split(a, ai, "."); m = split(b, bi, ".");
-  if (m > n) n = m;
-  for (i = 1; i <= n; i++) {
-    r = comp(ai[i], bi[i]);
-    if (r != 0) return r;
-  }
-  return 0;
-}
-function major(v, a) { split(v, a, "."); return a[1] + 0 }
-function sameline(v, fv,   av, af) {
-  split(v, av, "."); split(fv, af, ".")
-  if ((av[1] + 0) != (af[1] + 0)) return 0
-  if (length(av) > 1 && length(af) > 1) return ((av[2] + 0) == (af[2] + 0))
-  return 1
-}
-function vulnerable(v,   m, i, fv, has_line) {
-  if (fixed == "") return (cmp(v, lo) >= 0)
-  has_line = 0
-  for (i = 1; i <= nfix; i++) {
-    fv = fixes[i]
-    if (!sameline(v, fv)) continue
-    has_line = 1
-    if (cmp(v, fv) >= 0) return 0
-  }
-  if (has_line) return 1
-  return (cmp(v, fixed) < 0)
-}
-BEGIN {
-  nfix = 0
-  if (fixed_versions != "") nfix = split(fixed_versions, fixes, ",")
-  else if (fixed != "") { fixes[1] = fixed; nfix = 1 }
-}
-/^[ \t]*"[^"]*": *[{]/ {
-  split($0, q, "\""); key = q[2]; want = "node_modules/" pkg
-  tail = substr(key, length(key) - length(want))
-  hit = (key == want || tail == "/" want || key == pkg)
-}
-hit && /"version"[ \t]*:/ {
-  line = $0
-  sub(/.*"version"[ \t]*:[ \t]*"/, "", line)
-  v = line
-  sub(/".*$/, "", v)
-  hit = 0
-  if (v != "" && vulnerable(v)) {
-    if (fixed == "" && cmp(v, hi) > 0)
-      printf "version %s of %s is above the affected range; rescan to check it\n", v, pkg > "/dev/stderr"
-    else
-      printf "version %s of %s is still vulnerable\n", v, pkg > "/dev/stderr"
-    bad = 1
-  }
-}
-END { exit bad }
-'
-echo fixed
 `
 
 // versionScript finds the pinned version for the exact package named in

@@ -18,22 +18,38 @@ import (
 	"sync"
 )
 
-// protocolVersion is the newest MCP revision the server speaks. A
-// client asking for an older known revision gets its own version back.
-const protocolVersion = "2025-06-18"
+// protocolVersion is the newest MCP revision the server speaks. Requests
+// carry their version in _meta (2026-07-28 and later); requests that
+// open with initialize use legacyVersion when the client asks for a
+// revision the server does not know.
+const (
+	protocolVersion = "2026-07-28"
+	legacyVersion   = "2025-06-18"
+)
+
+// supportedVersions lists every revision the server speaks, newest first.
+var supportedVersions = []string{"2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 var knownVersions = map[string]bool{
-	"2024-11-05": true,
-	"2025-03-26": true,
+	"2026-07-28": true,
 	"2025-06-18": true,
+	"2025-03-26": true,
+	"2024-11-05": true,
 }
 
 const (
-	codeParse          = -32700
-	codeInvalidRequest = -32600
-	codeMethodNotFound = -32601
-	codeInvalidParams  = -32602
-	codeInternal       = -32603
+	metaProtocolVersion = "io.modelcontextprotocol/protocolVersion"
+	metaClientCaps      = "io.modelcontextprotocol/clientCapabilities"
+	metaServerInfo      = "io.modelcontextprotocol/serverInfo"
+)
+
+const (
+	codeParse               = -32700
+	codeInvalidRequest      = -32600
+	codeMethodNotFound      = -32601
+	codeInvalidParams       = -32602
+	codeInternal            = -32603
+	codeUnsupportedProtocol = -32022
 )
 
 const maxRequestLineSize = 4 << 20
@@ -51,7 +67,20 @@ type Result struct {
 type Tool struct {
 	Name        string
 	Description string
-	Run         func(ctx context.Context, dir string, args json.RawMessage) (Result, error)
+	Annotations Annotations
+	// OutputSchema describes the structured result; nil leaves it unadvertised.
+	OutputSchema any
+	Run          func(ctx context.Context, dir string, args json.RawMessage) (Result, error)
+}
+
+// Annotations are the behaviour hints a client reads from tools/list.
+// Every hint is sent explicitly, because the protocol defaults
+// destructiveHint to true when it is absent.
+type Annotations struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"`
+	Idempotent  bool `json:"idempotentHint"`
+	OpenWorld   bool `json:"openWorldHint"`
 }
 
 // Server answers MCP requests and keeps every tool's dir inside a root.
@@ -195,6 +224,7 @@ type response struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 func (s *Server) handle(ctx context.Context, line []byte) {
@@ -264,11 +294,18 @@ func (s *Server) run(ctx context.Context, msg message) (resp response) {
 }
 
 func (s *Server) dispatch(ctx context.Context, msg message) (any, *rpcError) {
+	if msg.Method != "initialize" {
+		if rerr := checkMeta(msg.Params); rerr != nil {
+			return nil, rerr
+		}
+	}
 	switch msg.Method {
 	case "initialize":
 		return s.initialize(msg.Params), nil
+	case "server/discover":
+		return s.discover(), nil
 	case "ping":
-		return map[string]any{}, nil
+		return s.base(), nil
 	case "tools/list":
 		return s.listTools(), nil
 	case "tools/call":
@@ -278,12 +315,59 @@ func (s *Server) dispatch(ctx context.Context, msg message) (any, *rpcError) {
 	}
 }
 
+// checkMeta applies the per-request protocol fields. A request without a
+// protocolVersion in _meta is served as before; one with it is stateless
+// and must name a supported revision. The 2026-07-28 revision also
+// requires clientCapabilities on every request.
+func checkMeta(params json.RawMessage) *rpcError {
+	var p struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	if len(params) == 0 || json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	raw, ok := p.Meta[metaProtocolVersion]
+	if !ok {
+		return nil
+	}
+	var version string
+	if err := json.Unmarshal(raw, &version); err != nil {
+		return &rpcError{Code: codeInvalidParams, Message: "_meta " + metaProtocolVersion + " must be a string"}
+	}
+	if !knownVersions[version] {
+		return &rpcError{
+			Code:    codeUnsupportedProtocol,
+			Message: "unsupported protocol version",
+			Data:    map[string]any{"supported": supportedVersions, "requested": version},
+		}
+	}
+	if _, ok := p.Meta[metaClientCaps]; version == protocolVersion && !ok {
+		return &rpcError{Code: codeInvalidParams, Message: "_meta " + metaClientCaps + " is required"}
+	}
+	return nil
+}
+
 type serverInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 }
 
+// baseResult is carried by every result: resultType marks a complete
+// answer, and _meta names the server.
+type baseResult struct {
+	ResultType string         `json:"resultType"`
+	Meta       map[string]any `json:"_meta,omitempty"`
+}
+
+func (s *Server) base() baseResult {
+	return baseResult{
+		ResultType: "complete",
+		Meta:       map[string]any{metaServerInfo: serverInfo{Name: s.name, Version: s.version}},
+	}
+}
+
 type initializeResult struct {
+	baseResult
 	ProtocolVersion string `json:"protocolVersion"`
 	Capabilities    struct {
 		Tools struct{} `json:"tools"`
@@ -298,12 +382,33 @@ func (s *Server) initialize(params json.RawMessage) initializeResult {
 	_ = json.Unmarshal(params, &p)
 	version := p.ProtocolVersion
 	if !knownVersions[version] {
-		version = protocolVersion
+		version = legacyVersion
 	}
 	var r initializeResult
+	r.baseResult = s.base()
 	r.ProtocolVersion = version
 	r.ServerInfo = serverInfo{Name: s.name, Version: s.version}
 	return r
+}
+
+type discoverResult struct {
+	baseResult
+	SupportedVersions []string       `json:"supportedVersions"`
+	Capabilities      map[string]any `json:"capabilities"`
+	TTLMs             int            `json:"ttlMs"`
+	CacheScope        string         `json:"cacheScope"`
+}
+
+// discover answers server/discover. The tool set is fixed for the life
+// of the process, but it depends on flags, so the answer is private and
+// carries no freshness window.
+func (s *Server) discover() discoverResult {
+	return discoverResult{
+		baseResult:        s.base(),
+		SupportedVersions: supportedVersions,
+		Capabilities:      map[string]any{"tools": map[string]any{}},
+		CacheScope:        "private",
+	}
 }
 
 // dirSchema is the input schema every tool advertises.
@@ -320,21 +425,35 @@ var dirSchema = map[string]any{
 }
 
 type toolInfo struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	InputSchema any    `json:"inputSchema"`
+	Name         string      `json:"name"`
+	Description  string      `json:"description"`
+	InputSchema  any         `json:"inputSchema"`
+	OutputSchema any         `json:"outputSchema,omitempty"`
+	Annotations  Annotations `json:"annotations"`
 }
 
-func (s *Server) listTools() any {
+type listResult struct {
+	baseResult
+	Tools []toolInfo `json:"tools"`
+	// TTLMs and CacheScope are freshness hints for the tool list. The list
+	// is fixed for the life of the process but depends on flags, so it is
+	// private and carries no freshness window.
+	TTLMs      int    `json:"ttlMs"`
+	CacheScope string `json:"cacheScope"`
+}
+
+func (s *Server) listTools() listResult {
 	tools := make([]toolInfo, 0, len(s.tools))
 	for _, t := range s.tools {
 		tools = append(tools, toolInfo{
-			Name:        t.Name,
-			Description: t.Description,
-			InputSchema: dirSchema,
+			Name:         t.Name,
+			Description:  t.Description,
+			InputSchema:  dirSchema,
+			OutputSchema: t.OutputSchema,
+			Annotations:  t.Annotations,
 		})
 	}
-	return map[string]any{"tools": tools}
+	return listResult{baseResult: s.base(), Tools: tools, CacheScope: "private"}
 }
 
 type contentItem struct {
@@ -343,15 +462,17 @@ type contentItem struct {
 }
 
 type callResult struct {
+	baseResult
 	Content           []contentItem `json:"content"`
 	StructuredContent any           `json:"structuredContent,omitempty"`
 	IsError           bool          `json:"isError,omitempty"`
 }
 
-func errorResult(err error) callResult {
+func (s *Server) errorResult(err error) callResult {
 	return callResult{
-		Content: []contentItem{{Type: "text", Text: err.Error()}},
-		IsError: true,
+		baseResult: s.base(),
+		Content:    []contentItem{{Type: "text", Text: err.Error()}},
+		IsError:    true,
 	}
 }
 
@@ -375,18 +496,18 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 	}
 	dir, err := s.resolveDir(args.Dir)
 	if err != nil {
-		return errorResult(err), nil
+		return s.errorResult(err), nil
 	}
 	unlock := s.dirLock(dir)
 	defer unlock()
 	if err := ctx.Err(); err != nil {
-		return errorResult(err), nil
+		return s.errorResult(err), nil
 	}
 	res, err := t.Run(ctx, dir, p.Arguments)
 	if err != nil {
-		return errorResult(err), nil
+		return s.errorResult(err), nil
 	}
-	out := callResult{Content: []contentItem{{Type: "text", Text: res.Text}}}
+	out := callResult{baseResult: s.base(), Content: []contentItem{{Type: "text", Text: res.Text}}}
 	if res.Structured != nil {
 		out.StructuredContent = res.Structured
 	}

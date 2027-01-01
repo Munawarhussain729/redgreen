@@ -88,7 +88,7 @@ func TestInitializeUnknownVersion(t *testing.T) {
 	s := newTestServer(t, t.TempDir())
 	resps := serve(t, s, request("1", "initialize", `{"protocolVersion":"1999-01-01"}`))
 	res := resps[0]["result"].(map[string]any)
-	if res["protocolVersion"] != protocolVersion {
+	if res["protocolVersion"] != legacyVersion {
 		t.Fatalf("protocolVersion: %v", res["protocolVersion"])
 	}
 }
@@ -100,7 +100,7 @@ func TestPing(t *testing.T) {
 		t.Fatalf("responses: %d", len(resps))
 	}
 	res, ok := resps[0]["result"].(map[string]any)
-	if !ok || len(res) != 0 {
+	if !ok || res["resultType"] != "complete" {
 		t.Fatalf("ping result: %v", resps[0]["result"])
 	}
 }
