@@ -38,7 +38,7 @@ Running it again keeps the `suppress` list. A suppression needs a reason:
 
 Findings that the proof step refutes are not recorded. Dependency findings are proven for
 `go.mod`, `go.sum`, `requirements.txt`, `Pipfile.lock`, `package.json`, `package-lock.json`,
-`pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock` and `Cargo.lock`. The report lists the
+`npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock` and `Cargo.lock`. The report lists the
 dependency manifests it could not check, and puts malicious packages (`MAL-` advisories) in their
 own section.
 

@@ -13,7 +13,7 @@ import (
 // copies of one package, each of which must be judged on its own.
 func MultiCopyLockfile(base string) bool {
 	switch base {
-	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock", "Cargo.lock":
+	case "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock", "Cargo.lock":
 		return true
 	}
 	return false
@@ -23,7 +23,7 @@ func MultiCopyLockfile(base string) bool {
 func lockfileCopies(base string, data []byte, pkg string) []string {
 	var out []string
 	switch base {
-	case "package-lock.json":
+	case "package-lock.json", "npm-shrinkwrap.json":
 		out = packageLockVersions(data, pkg)
 	case "pnpm-lock.yaml":
 		out = pnpmLockVersions(data, pkg)
@@ -167,17 +167,16 @@ func tomlString(line, key, keep string) string {
 // depFileNames are dependency files scanners report on that no reader here
 // parses; lockfiles are caught by their .lock suffix.
 var depFileNames = map[string]bool{
-	"Pipfile":             true,
-	"pyproject.toml":      true,
-	"Cargo.toml":          true,
-	"Gemfile":             true,
-	"composer.json":       true,
-	"pom.xml":             true,
-	"build.gradle":        true,
-	"build.gradle.kts":    true,
-	"npm-shrinkwrap.json": true,
-	"packages.lock.json":  true,
-	"Package.resolved":    true,
+	"Pipfile":            true,
+	"pyproject.toml":     true,
+	"Cargo.toml":         true,
+	"Gemfile":            true,
+	"composer.json":      true,
+	"pom.xml":            true,
+	"build.gradle":       true,
+	"build.gradle.kts":   true,
+	"packages.lock.json": true,
+	"Package.resolved":   true,
 }
 
 // UncheckedManifest reports whether f is a dependency finding in a manifest

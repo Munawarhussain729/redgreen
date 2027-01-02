@@ -27,17 +27,18 @@ func (depOracle) Name() string { return "dependency" }
 // depManifests are the filenames the oracle can parse a pinned version
 // out of.
 var depManifests = map[string]bool{
-	"go.sum":            true,
-	"go.mod":            true,
-	"requirements.txt":  true,
-	"Pipfile.lock":      true,
-	"package.json":      true,
-	"package-lock.json": true,
-	"pnpm-lock.yaml":    true,
-	"yarn.lock":         true,
-	"poetry.lock":       true,
-	"uv.lock":           true,
-	"Cargo.lock":        true,
+	"go.sum":              true,
+	"go.mod":              true,
+	"requirements.txt":    true,
+	"Pipfile.lock":        true,
+	"package.json":        true,
+	"package-lock.json":   true,
+	"npm-shrinkwrap.json": true,
+	"pnpm-lock.yaml":      true,
+	"yarn.lock":           true,
+	"poetry.lock":         true,
+	"uv.lock":             true,
+	"Cargo.lock":          true,
 }
 
 func (depOracle) Supports(f finding.Finding) bool {
@@ -497,7 +498,7 @@ func manifestVersion(data []byte, base, pkg string) (string, bool, bool) {
 			return "", false, true
 		}
 		return strings.TrimPrefix(spec, "="), true, true
-	case "package-lock.json":
+	case "package-lock.json", "npm-shrinkwrap.json":
 		v, ok := packageLockVersion(data, pkg)
 		return v, ok, ok
 	case "Pipfile.lock":
